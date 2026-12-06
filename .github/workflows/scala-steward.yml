@@ -55,19 +55,36 @@ jobs:
             echo "reason=SCALA_STEWARD_TOKEN was rejected (HTTP ${code}) -- expired or revoked" >> "$GITHUB_OUTPUT"
           fi
 
+      # Two remedies rather than one, because on THIS repository the fallback does not
+      # actually get there. Settings -> Actions -> General has "Allow GitHub Actions to
+      # create and approve pull requests" OFF (can_approve_pull_request_reviews: false),
+      # so Steward pushes its branch and then dies on the next call:
+      #
+      #   POST https://api.github.com/repos/oluies/Deppis/pulls -> 403 Forbidden
+      #
+      # Measured on the degraded run of 2026-12-06. Saying "they will open, just without
+      # CI" would therefore have been wrong here, so the note names both switches and
+      # lets whoever reads it pick.
       - name: Say so when the PAT is not being used
         if: steps.token.outputs.use_pat != 'true'
         run: |
           {
-            echo "### Scala Steward ran on the workflow token"
+            echo "### Scala Steward is running on the workflow token"
             echo
             echo "Reason: ${{ steps.token.outputs.reason }}"
             echo
-            echo "Steward still opens its pull requests, but **they will not trigger CI**,"
-            echo "because GitHub never runs workflows for pushes made with \`GITHUB_TOKEN\`."
-            echo "Rotate \`SCALA_STEWARD_TOKEN\` to get checks back on those PRs."
+            echo "\`GITHUB_TOKEN\` can push a branch, but it can only open a pull request if"
+            echo "**Settings -> Actions -> General -> Allow GitHub Actions to create and approve"
+            echo "pull requests** is enabled. Where it is not, this run still fails -- with"
+            echo "\`403\` on \`POST /repos/.../pulls\` -- after doing all of its work."
+            echo
+            echo "Either of these fixes it:"
+            echo
+            echo "1. Rotate \`SCALA_STEWARD_TOKEN\`. Preferred: Steward's PRs then trigger CI."
+            echo "2. Enable that setting. Steward's PRs open, but **never run CI**, because"
+            echo "   GitHub does not trigger workflows for pushes made with \`GITHUB_TOKEN\`."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "::warning title=Scala Steward degraded::${{ steps.token.outputs.reason }} -- PRs will open without CI"
+          echo "::warning title=Scala Steward degraded::${{ steps.token.outputs.reason }} -- rotate the PAT, or allow Actions to create pull requests; otherwise this run fails at PR creation"
 
       - name: Run Scala Steward
         uses: scala-steward-org/scala-steward-action@v2
