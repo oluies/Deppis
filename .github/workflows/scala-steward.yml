@@ -15,12 +15,83 @@ jobs:
   scala-steward:
     runs-on: ubuntu-latest
     steps:
+      # `secrets.X || github.token` falls back when the secret is ABSENT, not when it is
+      # REJECTED, and those are different failures. SCALA_STEWARD_TOKEN was set 2026-11-10
+      # 06:43 and the run at 06:52 passed; it then failed on 11-16, 11-23 and 11-30, each
+      # time after Steward had resolved every dependency and written every branch:
+      #
+      #   git push --force --set-upstream origin update/sbt-protoc-1.1.0-RC3  exited 128
+      #   fatal: Authentication failed for 'https://github.com/oluies/Deppis.git/'
+      #
+      # A short-expiry PAT, in other words -- and the old expression could not see it,
+      # so three weeks of updates were lost to a job that looked merely red.
+      #
+      # So the token is TESTED first. 401/403 means expired or revoked, and the run then
+      # degrades to the workflow token instead of dying: Steward still opens its PRs, they
+      # just do not trigger CI (GITHUB_TOKEN never does). Degraded beats dead for a bot
+      # whose whole job is to propose, and the warning below says so where it is read.
+      - name: Pick a usable token
+        id: token
+        env:
+          PAT: ${{ secrets.SCALA_STEWARD_TOKEN }}
+        run: |
+          set -uo pipefail
+          if [ -z "${PAT:-}" ]; then
+            echo "use_pat=false" >> "$GITHUB_OUTPUT"
+            echo "reason=no SCALA_STEWARD_TOKEN secret is set" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Only the status code is captured, never the body, so nothing derived from the
+          # token can reach the log.
+          code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${PAT}" \
+            -H "Accept: application/vnd.github+json" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}" || echo 000)
+          if [ "$code" = "200" ]; then
+            echo "use_pat=true" >> "$GITHUB_OUTPUT"
+            echo "SCALA_STEWARD_TOKEN accepted; Steward's PRs will trigger CI."
+          else
+            echo "use_pat=false" >> "$GITHUB_OUTPUT"
+            echo "reason=SCALA_STEWARD_TOKEN was rejected (HTTP ${code}) -- expired or revoked" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Two remedies rather than one, because on THIS repository the fallback does not
+      # actually get there. Settings -> Actions -> General has "Allow GitHub Actions to
+      # create and approve pull requests" OFF (can_approve_pull_request_reviews: false),
+      # so Steward pushes its branch and then dies on the next call:
+      #
+      #   POST https://api.github.com/repos/oluies/Deppis/pulls -> 403 Forbidden
+      #
+      # Measured on the degraded run of 2026-12-06. Saying "they will open, just without
+      # CI" would therefore have been wrong here, so the note names both switches and
+      # lets whoever reads it pick.
+      - name: Say so when the PAT is not being used
+        if: steps.token.outputs.use_pat != 'true'
+        run: |
+          {
+            echo "### Scala Steward is running on the workflow token"
+            echo
+            echo "Reason: ${{ steps.token.outputs.reason }}"
+            echo
+            echo "\`GITHUB_TOKEN\` can push a branch, but it can only open a pull request if"
+            echo "**Settings -> Actions -> General -> Allow GitHub Actions to create and approve"
+            echo "pull requests** is enabled. Where it is not, this run still fails -- with"
+            echo "\`403\` on \`POST /repos/.../pulls\` -- after doing all of its work."
+            echo
+            echo "Either of these fixes it:"
+            echo
+            echo "1. Rotate \`SCALA_STEWARD_TOKEN\`. Preferred: Steward's PRs then trigger CI."
+            echo "2. Enable that setting. Steward's PRs open, but **never run CI**, because"
+            echo "   GitHub does not trigger workflows for pushes made with \`GITHUB_TOKEN\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=Scala Steward degraded::${{ steps.token.outputs.reason }} -- rotate the PAT, or allow Actions to create pull requests; otherwise this run fails at PR creation"
+
       - name: Run Scala Steward
         uses: scala-steward-org/scala-steward-action@v2
         with:
-          # A PAT or GitHub App token (secret SCALA_STEWARD_TOKEN) is recommended so Steward's PRs
-          # trigger CI; falls back to the workflow token (PRs then won't re-trigger workflows).
-          github-token: ${{ secrets.SCALA_STEWARD_TOKEN || github.token }}
+          # Tested above. The secret is referenced here rather than passed through a step
+          # output, because outputs are not masked in logs.
+          github-token: ${{ steps.token.outputs.use_pat == 'true' && secrets.SCALA_STEWARD_TOKEN || github.token }}
           # Required because the token's account keeps its email private: Steward asks the API for a
           # commit address, gets none, and aborts *after* doing all its work. This is the noreply
           # address GitHub reserves for that account, so automated commits stay attributable without
