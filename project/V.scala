@@ -40,7 +40,7 @@ object V {
   // changed or that was @ExperimentalApi. That is a runtime NoSuchMethodError, and only
   // `transport`'s suite and the cross-process integration job exercise it. The gate narrows the
   // silent-drift window; it does not settle the compatibility question.
-  val scalapb = "0.11.21"
+  val scalapb = "0.11.22"
   // The grpc-java scalapb-runtime-grpc at `scalapb` is COMPILED against, verified against its POM
   // by the hygiene check. Move it only together with a `scalapb` bump that changes it.
   val grpcJavaBaseline = "1.62.2"
