@@ -82,7 +82,7 @@ object V {
   val bcBom = "1.86.2"
   val bcprov = "1.87"
   val bcpkix = "1.87"
-  val bctls = "1.86.2"
+  val bctls = "1.87"
   val bcutil = "1.87"
 
   // ---- benchmark stack (bench/ + sidecar-scala) ----
