@@ -44,7 +44,7 @@ object V {
   // The grpc-java scalapb-runtime-grpc at `scalapb` is COMPILED against, verified against its POM
   // by the hygiene check. Move it only together with a `scalapb` bump that changes it.
   val grpcJavaBaseline = "1.62.2"
-  val grpcJava = "1.85.1"
+  val grpcJava = "1.86.0"
   // The audited Signal double-ratchet (Rust core + JNI bindings). Constitution I: we wrap this and
   // never reimplement the ratchet, so keeping it current is a security concern, not just hygiene.
   val libsignal = "0.86.5"
