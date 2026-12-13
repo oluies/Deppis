@@ -97,7 +97,7 @@ object V {
   // across patches, so the newer pins evict upward cleanly. If either ever needs to move a MINOR
   // version ahead of what http4s-grpc was built against, check it rather than assuming.
   val http4sGrpc = "0.4.0"
-  val http4s = "0.23.38"
+  val http4s = "0.23.39"
   val catsEffect = "3.7.1"
   val fs2 = "3.13.0"
   val log4cats = "2.8.0" // the newest that publishes for BOTH jvm and native0.5 (2.7.1 is jvm-only)
