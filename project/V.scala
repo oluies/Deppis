@@ -80,10 +80,10 @@ object V {
   // base copy. Worth re-running that javap check on any future bctls bump, since the failure is a
   // runtime NoSuchMethodError rather than anything a compile would catch.
   val bcBom = "1.86.2"
-  val bcprov = "1.86"
-  val bcpkix = "1.86"
+  val bcprov = "1.87"
+  val bcpkix = "1.87"
   val bctls = "1.86.2"
-  val bcutil = "1.86"
+  val bcutil = "1.87"
 
   // ---- benchmark stack (bench/ + sidecar-scala) ----
   // Gatling: the load driver. It publishes UNSUFFIXED artifacts that are Scala 2.13-compiled;
