@@ -15,11 +15,18 @@ object V {
   // sandboxed — see project/plugins.sbt), so they are pinned here directly.
   //
   // These two are NOT in step, and that is worth stating rather than implying otherwise.
-  // BASELINE: scalapb-runtime-grpc declares grpc-stub / grpc-protobuf 1.62.2 at the `scalapb`
-  // version above (read from its POM; re-check it if `scalapb` moves). `grpcJava` STARTED equal to
+  // BASELINE: scalapb-runtime-grpc declares grpc-stub / grpc-protobuf at the version
+  // `grpcJavaBaseline` records, for the `scalapb` version above (read from its POM; re-check it if
+  // `scalapb` moves). `grpcJava` STARTED equal to
   // that baseline — #31 pinned 1.62.2 — and Scala Steward has moved it independently since,
   // because Steward tracks the `io.grpc` artifacts directly and knows nothing about what ScalaPB
-  // declares. Compare the baseline with `grpcJava` below for the current gap; it is wide.
+  // declares. Compare the baseline with `grpcJava` below for the current gap.
+  //
+  // KEEP ALL io.grpc ARTIFACTS AT ONE VERSION, at or above the baseline. When a `scalapb` bump moves
+  // the baseline past `grpcJava`, scalapb-runtime-grpc drags grpc-api forward while grpc-netty-shaded
+  // and grpc-inprocess stay behind, and the mix fails at runtime with NoSuchMethodError (seen with
+  // scalapb 0.11.22 → grpc-java 1.86.0 against grpcJava 1.85.1:
+  // ClientStreamTracer.recordAttemptDelayStart). Such a bump must raise `grpcJava` in the same PR.
   //
   // No count or PR list is recorded here ON PURPOSE. Steward's bumps are a one-line +1/-1 on the
   // `val` and never touch this comment, so any tally written here goes stale at the next bump —
@@ -40,10 +47,10 @@ object V {
   // changed or that was @ExperimentalApi. That is a runtime NoSuchMethodError, and only
   // `transport`'s suite and the cross-process integration job exercise it. The gate narrows the
   // silent-drift window; it does not settle the compatibility question.
-  val scalapb = "0.11.21"
+  val scalapb = "0.11.22"
   // The grpc-java scalapb-runtime-grpc at `scalapb` is COMPILED against, verified against its POM
   // by the hygiene check. Move it only together with a `scalapb` bump that changes it.
-  val grpcJavaBaseline = "1.62.2"
+  val grpcJavaBaseline = "1.86.0"
   val grpcJava = "1.86.0"
   // The audited Signal double-ratchet (Rust core + JNI bindings). Constitution I: we wrap this and
   // never reimplement the ratchet, so keeping it current is a security concern, not just hygiene.
@@ -92,8 +99,8 @@ object V {
   val gatling = "3.16.1"
   // http4s-grpc: a pure-Scala gRPC implementation on http4s — no grpc-java — which is why it, and
   // not fs2-grpc, is what cross-publishes for Scala Native. 0.4.0 was built against http4s 0.23.37
-  // and scalapb-runtime 0.11.20, and BOTH pins here now sit one patch ahead of that — V.http4s at
-  // 0.23.38, V.scalapb at 0.11.21. Deliberate, not drift: both lines keep binary compatibility
+  // and scalapb-runtime 0.11.20, and BOTH pins here (V.http4s, V.scalapb) sit patch versions ahead
+  // of that. Deliberate, not drift: both lines keep binary compatibility
   // across patches, so the newer pins evict upward cleanly. If either ever needs to move a MINOR
   // version ahead of what http4s-grpc was built against, check it rather than assuming.
   val http4sGrpc = "0.4.0"
