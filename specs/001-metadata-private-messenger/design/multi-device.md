@@ -358,7 +358,13 @@ provider needs no new code:
 Phases, each reviewable alone and labeled `DEV, NO METADATA PRIVACY` like all provider routing
 until offline-delegation Phase 4:
 
-1. T043 failing tests (engine level first).
+1. T043 failing tests (engine level first). **Engine level landed** in
+   `protocol-core/crosstest/src/test/scala/engine/MultiDeviceCrossSpec.scala` (JVM + Scala.js).
+   The design's new API sits behind a test seam, `MultiDevice`, whose placeholder implementation
+   throws until T045/T044 implement it over the engine. Tests needing it are `pendingUntilFixed`.
+   Non-coordination (§5) already holds and runs normally: two devices of one user, both live,
+   make one operation set per round each and share no token, frame or digest label. The
+   server-round versions over `integration.RoundStack` are still to come.
 2. Contact layer and fan-out (T045), with no linking yet: contacts with several devices paired by
    hand.
 3. Self pairs, `INTRO` and `REVOKE` control kinds (T044).
