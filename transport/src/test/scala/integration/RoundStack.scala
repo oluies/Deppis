@@ -1,7 +1,7 @@
 package integration
 
 import crypto.Crypto
-import engine.{BuddyRole, Engine, EngineEvent}
+import engine.{BuddyRole, Engine, EngineEvent, RoundTransport}
 import io.grpc.inprocess.{InProcessChannelBuilder, InProcessServerBuilder}
 import io.grpc.{ManagedChannel, Server}
 import metadatamessenger.notify.v1.{notify as npb}
@@ -44,22 +44,38 @@ final class RoundStack extends AutoCloseable:
   private val channel: ManagedChannel =
     InProcessChannelBuilder.forName(name).directExecutor().build()
 
+  /** Every backend operation one device makes, tagged with the round it made it in — what the
+    * store and the notify service actually receive from that device over gRPC. */
+  final class Recorded(inner: RoundTransport) extends RoundTransport:
+    var round = 0L
+    val writes = mutable.ArrayBuffer.empty[(Long, String, String)] // (round, token, frame)
+    val reads = mutable.ArrayBuffer.empty[(Long, String)] // (round, token)
+    val signals = mutable.ArrayBuffer.empty[Long] // round
+    val digests = mutable.ArrayBuffer.empty[(Long, String)] // (round, client label)
+    def submit(token: Array[Byte], frame: Array[Byte]): Boolean =
+      writes += ((round, RoundStack.hex(token), RoundStack.hex(frame))); inner.submit(token, frame)
+    def retrieve(token: Array[Byte]): Option[Array[Byte]] =
+      reads += ((round, RoundStack.hex(token))); inner.retrieve(token)
+    override def signal(roundId: Long, label: Array[Byte], bit: Int): Unit =
+      signals += round; inner.signal(roundId, label, bit)
+    def fetchDigest(roundId: Long, clientLabel: Array[Byte]): Array[Byte] =
+      digests += ((round, RoundStack.hex(clientLabel))); inner.fetchDigest(roundId, clientLabel)
+    override def privacyStatus: privacy.Privacy.BuildPrivacyStatus = inner.privacyStatus
+
   /** A client engine on this round, with notify label [[label]]. */
   final class Device(val name: String):
     val label: Array[Byte] = s"$name-label".getBytes("UTF-8")
-    val engine: Engine = Engine(
-      Some(
-        GrpcRoundTransport(
-          EnclaveObliviousStore(spb.ObliviousStoreGrpc.blockingStub(channel), attested = false),
-          EnclaveNotificationClient(
-            npb.NotificationServiceGrpc.blockingStub(channel),
-            attested = false
-          ),
-          notifySealer = Some((r, b, l) => sealer.issueToken(r, b, l))
-        )
-      ),
-      clientLabel = label
+    val ops: Recorded = Recorded(
+      GrpcRoundTransport(
+        EnclaveObliviousStore(spb.ObliviousStoreGrpc.blockingStub(channel), attested = false),
+        EnclaveNotificationClient(
+          npb.NotificationServiceGrpc.blockingStub(channel),
+          attested = false
+        ),
+        notifySealer = Some((r, b, l) => sealer.issueToken(r, b, l))
+      )
     )
+    val engine: Engine = Engine(Some(ops), clientLabel = label)
 
     /** (pairId, plaintext, round it surfaced in) — every message this device has received. */
     val received = mutable.ArrayBuffer.empty[(String, String, Long)]
@@ -70,6 +86,7 @@ final class RoundStack extends AutoCloseable:
       engine.sendMessage(pairId(peer), text).fold(e => throw AssertionError(e.toString), _ => ())
 
     def tick(round: Long): Unit =
+      ops.round = round
       engine.tick(round).left.foreach(e => throw AssertionError(s"$name tick $round: $e"))
       engine.drainEvents().foreach {
         case EngineEvent.MessageReceived(p, t, _) => received += ((p, t, round))
@@ -105,3 +122,6 @@ final class RoundStack extends AutoCloseable:
 
   def close(): Unit =
     channel.shutdownNow(); server.shutdownNow(): Unit
+
+object RoundStack:
+  def hex(b: Array[Byte]): String = b.map(x => f"${x & 0xff}%02x").mkString

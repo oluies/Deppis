@@ -363,8 +363,11 @@ until offline-delegation Phase 4:
    The design's new API sits behind a test seam, `MultiDevice`, whose placeholder implementation
    throws until T045/T044 implement it over the engine. Tests needing it are `pendingUntilFixed`.
    Non-coordination (§5) already holds and runs normally: two devices of one user, both live,
-   make one operation set per round each and share no token, frame or digest label. The
-   server-round versions over `integration.RoundStack` are still to come.
+   make one operation set per round each and share no token, frame or digest label. **Server
+   round landed** in `transport/src/test/scala/integration/multidevice/MultiDeviceRoundSpec.scala`:
+   the same non-coordination check over the JVM store and notify service through gRPC
+   (`integration.RoundStack`, which now records each device's operations) runs normally;
+   two-device delivery, linking and partition convergence are pending behind the same seam.
 2. Contact layer and fan-out (T045), with no linking yet: contacts with several devices paired by
    hand.
 3. Self pairs, `INTRO` and `REVOKE` control kinds (T044).
