@@ -45,9 +45,28 @@ operations when it is online, its precomputed standing bundle when it is not —
 the same traffic whether a device is active, idle or offline (FR-012). The provider itself still
 sees everything in the clear until the design's Phase 4 sealing lands, hence the DEV label.
 
-**Requirements:** `cargo` (Rust) and `sbt` with **JDK 22+** (the crypto layer uses the finalized
-Foreign Function & Memory API — JEP 454, GA in JDK 22 — to call libsodium). The demo prints the
-`DEV, NO METADATA PRIVACY` label.
+**Requirements:** `cargo` (Rust) and `sbt` with a JDK. CI builds on **JDK 27**; the hard minimum is
+JDK 22, because the crypto layer calls libsodium through the Foreign Function & Memory API (JEP 454).
+The demo prints the `DEV, NO METADATA PRIVACY` label.
+
+## Live runs: the Flutter app through a provider
+
+The same provider routing runs in the real Flutter app, as a self-test build: two devices in one
+app pair, exchange a message while both are online, then deliver one from a standing bundle while
+both sides were away at different times.
+
+| Run | Command | What it shows |
+|---|---|---|
+| Browser | `deploy/grpc-web/run.sh --browser` | Two Scala.js engines in headless Chrome, reaching the provider through Envoy (gRPC-web) |
+| iOS simulator | `deploy/native/run-ios-sim.sh` | Two engines in one JavaScriptCore runtime (`flutter_js`), reaching the provider over HTTP/2 gRPC |
+
+`deploy/grpc-web/run.sh` without `--browser` is the plain gRPC-web → Envoy → gRPC round-trip check.
+The browser run needs Apple's `container` runtime, Flutter and Chrome. The simulator run needs a
+full Xcode with an iOS simulator runtime and CocoaPods. Both print a `ROUTING-SELFTEST-OK` verdict.
+
+To route your own build through a provider, build the app with
+`--dart-define=PROVIDER_URL=https://host:port`: Envoy's gRPC-web listener on the web, the provider's
+gRPC port natively.
 
 ## Components
 
@@ -59,18 +78,27 @@ Foreign Function & Memory API — JEP 454, GA in JDK 22 — to call libsodium). 
 | `oblivious-sidecar` | Rust | Oblivious primitives + PONG store + sealed-notification aggregation (`obsd` — the real privacy core) |
 | `transport` | Scala + gRPC (ScalaPB) | gRPC contracts, the client engine's `RoundTransport` over the sidecar, the service provider's TLS front + device client; the `DeppisDemo` launcher |
 | `anonymity` | Scala | `AnonymityLayer` + Groove mixnet stub |
-| `clients/flutter` | Flutter/Dart | Presentation only; drives the Scala.js engine |
+| `clients/flutter` | Flutter/Dart | Presentation only; drives the same Scala.js engine on the web and, through `flutter_js`, on iOS and Android, optionally routed through a provider |
 
 ## Build & test (dev backend — NO metadata privacy)
 
 ```bash
-sbt protocolCore/test crypto/test transport/test server/test   # JVM: property tests + KATs + E2E
-sbt protocolCoreJS/test                                        # Scala.js engine under Node
-cargo test --manifest-path oblivious-sidecar/Cargo.toml        # Rust oblivious sidecar + invariants
+sbt 'protocolCore/test; crypto/test; transport/test; server/test'   # JVM: property tests + KATs + E2E
+sbt protocolCoreJS/test                                             # Scala.js engine under Node
+cargo test --manifest-path oblivious-sidecar/Cargo.toml             # Rust oblivious sidecar + invariants
+(cd clients/flutter && flutter test)                                # Flutter client (needs Node for the native-bridge test)
 ```
+
+The build uses **sbt 2**. Join several commands with `;` inside one quoted argument, as above: sbt 2
+does not run space-separated arguments as separate commands. Its `test` is incremental and may skip
+tests whose inputs haven't changed; `testFull` runs everything.
 
 The cross-process integration tests (`transport/test`) build and drive the real `obsd` sidecar; they
 self-cancel if the `obsd` binary is absent.
+
+**Toolchain** (all pinned, Constitution XI): sbt 2.1.3 (`project/build.properties`), JDK 27, Rust
+1.99.0 (`rust-toolchain.toml`), Flutter 3.50.0, Node 22. Scala Steward keeps the library versions
+current.
 
 ## Try the library CLIs (no UI — Constitution V)
 
@@ -82,6 +110,22 @@ echo '{"senderId":"A","receiverId":"B","counter":1}' | sbt -batch "protocolCore/
 echo '{}' | sbt -batch "crypto/runMain crypto.Mcrypto kat"     # {"pass":true,"vectors":2,...}
 sbt -batch "protocolCore/runMain cli.Pstatus show"             # shows the dev privacy label
 ```
+
+## Where it stands
+
+- **Done:** the single-device protocol (pairing, double ratchet, notify-before-retrieval, cover
+  traffic) over the real Rust sidecar; a continuous post-quantum ratchet
+  ([`continuous-pq-ratchet.md`](specs/001-metadata-private-messenger/design/continuous-pq-ratchet.md)),
+  implemented and formally modelled but still awaiting human security review; offline delivery
+  through an untrusted service provider ([`offline-delegation.md`](specs/001-metadata-private-messenger/design/offline-delegation.md)
+  Phases 1–3), in the JVM demo, the browser and the iOS simulator.
+- **Next for privacy:** offline-delegation Phase 4, which seals everything the provider relays.
+  Until it lands, provider routing stays labeled `DEV, NO METADATA PRIVACY`.
+- **Next for features:** several devices per user
+  ([`multi-device.md`](specs/001-metadata-private-messenger/design/multi-device.md)). The design is
+  agreed and its engine-level tests (T043) are in; the implementation (T045, T044) comes next.
+
+[`tasks.md`](specs/001-metadata-private-messenger/tasks.md) tracks every task.
 
 ## Architecture & spec
 
