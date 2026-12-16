@@ -144,15 +144,28 @@ def problems(vals: dict[str, str], pins: dict[str, str]) -> list[str]:
     return found
 
 
+def retry_after(e: urllib.error.HTTPError) -> float:
+    """Seconds a 429 asks us to wait (Retry-After in seconds), defaulting to 30, capped at 120."""
+    try:
+        return min(max(float(e.headers.get("Retry-After", "30")), 1.0), 120.0)
+    except (TypeError, ValueError):
+        return 30.0
+
+
 def fetch(url: str, attempts: int = 5) -> str:
-    """GET with retries on transient failures. A 4xx is final: that scalapb version does not exist."""
+    """GET with retries on transient failures. A 4xx other than 429 is final: that scalapb
+    version does not exist. 429 (rate limited) is retried after its Retry-After, capped at 120 s: Maven Central throttles
+    CI runners when many PRs build at once, and the version is not missing."""
     for n in range(1, attempts + 1):
         try:
             with urllib.request.urlopen(url, timeout=30) as r:
                 return r.read().decode()
         except urllib.error.HTTPError as e:
-            if e.code < 500 or n == attempts:
+            if (e.code < 500 and e.code != 429) or n == attempts:
                 raise
+            if e.code == 429:
+                time.sleep(retry_after(e))
+                continue
         except OSError:  # URLError, timeouts, resets: worth another try
             if n == attempts:
                 raise

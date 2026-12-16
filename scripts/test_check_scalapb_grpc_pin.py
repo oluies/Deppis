@@ -131,5 +131,49 @@ class TestHelpers(unittest.TestCase):
             self.assertIn(key, v)
 
 
+
+class TestFetchRetries(unittest.TestCase):
+    """`fetch` is the one networked piece. A 429 is Maven Central throttling busy CI runners, not a
+    missing version: it must be retried (after Retry-After). A 404 must still fail at once."""
+
+    def setUp(self):
+        import io
+        import urllib.error
+
+        self.io, self.err = io, urllib.error
+        self.sleeps: list[float] = []
+        self._real = (chk.urllib.request.urlopen, chk.time.sleep)
+        chk.time.sleep = self.sleeps.append
+
+    def tearDown(self):
+        chk.urllib.request.urlopen, chk.time.sleep = self._real
+
+    def answers(self, *codes):
+        calls = iter(codes)
+
+        def urlopen(url, timeout):
+            code = next(calls)
+            if code == 200:
+                return self.io.BytesIO(b"<project/>")
+            raise self.err.HTTPError(url, code, "x", {"Retry-After": "7"}, None)
+
+        chk.urllib.request.urlopen = urlopen
+
+    def test_429_is_retried_after_retry_after(self):
+        self.answers(429, 429, 200)
+        self.assertEqual(chk.fetch("https://repo/x.pom"), "<project/>")
+        self.assertEqual(self.sleeps, [7.0, 7.0])
+
+    def test_404_fails_at_once(self):
+        self.answers(404)
+        with self.assertRaises(self.err.HTTPError):
+            chk.fetch("https://repo/x.pom")
+        self.assertEqual(self.sleeps, [])
+
+    def test_429_on_every_attempt_eventually_fails(self):
+        self.answers(*([429] * 5))
+        with self.assertRaises(self.err.HTTPError):
+            chk.fetch("https://repo/x.pom", attempts=5)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
