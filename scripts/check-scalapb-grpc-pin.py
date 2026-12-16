@@ -152,10 +152,11 @@ def retry_after(e: urllib.error.HTTPError) -> float:
         return 30.0
 
 
-def fetch(url: str, attempts: int = 5) -> str:
+def fetch(url: str, attempts: int = 8) -> str:
     """GET with retries on transient failures. A 4xx other than 429 is final: that scalapb
     version does not exist. 429 (rate limited) is retried after its Retry-After, capped at 120 s: Maven Central throttles
-    CI runners when many PRs build at once, and the version is not missing."""
+    CI runners when many PRs build at once, and the version is not missing. Eight attempts: one CI
+    run saw 429s for over two minutes, longer than five attempts covered."""
     for n in range(1, attempts + 1):
         try:
             with urllib.request.urlopen(url, timeout=30) as r:
