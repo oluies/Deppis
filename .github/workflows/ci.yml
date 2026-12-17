@@ -88,6 +88,8 @@ jobs:
           # Per JDK, so the early-access leg can never poison the pinned leg's cache.
           key: sbt-${{ runner.os }}-jdk${{ matrix.java }}-${{ hashFiles('build.sbt', 'project/build.properties', 'project/plugins.sbt', 'project/V.scala') }}
           restore-keys: sbt-${{ runner.os }}-jdk${{ matrix.java }}-
+      - name: Resolve dependencies (retried — Maven Central rate limits)
+        run: scripts/sbt-resolve-with-retry.sh 'protocolCore/update; crypto/update; anonymity/update; server/update; transport/update; sidecarScala/update; bench/update'
       - name: Test the JVM modules + labeling gate (T008) in one sbt session
         run: |
           set -o pipefail
@@ -271,6 +273,8 @@ jobs:
       # here or the trust-boundary coverage silently disappears from CI.
       - name: Build obsd + pingd (the Rust sidecar binaries)
         run: cargo build --bin obsd --bin pingd --manifest-path oblivious-sidecar/Cargo.toml
+      - name: Resolve dependencies (retried — Maven Central rate limits)
+        run: scripts/sbt-resolve-with-retry.sh 'transport/update'
       - name: Run the cross-process integration tests (Scala fronts ↔ obsd, the split front, the provider)
         run: |
           # pipefail: without it the pipe to `tee` swallows sbt's exit code and a failing test would
@@ -371,6 +375,8 @@ jobs:
       # the Native half is exactly where a divergence is plausible — different optimiser, different
       # Byte/Int codegen, a multithreaded runtime. `testFull`, not `test`: sbt 2's `test` delegates
       # to testQuick semantics and can run ZERO tests while exiting 0.
+      - name: Resolve dependencies (retried — Maven Central rate limits)
+        run: scripts/sbt-resolve-with-retry.sh 'sidecarScalaNative/update'
       - name: Run the store parity suite against the Scala Native link
         run: |
           set -o pipefail
@@ -404,6 +410,8 @@ jobs:
             ~/.ivy2/cache
           key: sbt-${{ runner.os }}-${{ hashFiles('build.sbt', 'project/build.properties', 'project/plugins.sbt', 'project/V.scala') }}
           restore-keys: sbt-${{ runner.os }}-
+      - name: Resolve dependencies (retried — Maven Central rate limits)
+        run: scripts/sbt-resolve-with-retry.sh 'protocolCoreJS/update'
       - name: Test the JS engine under Node + link the production bundle (one sbt session)
         # `;`-chained so the cross-platform KAT test and the @JSExportTopLevel link share one cold start.
         run: sbt -batch -no-colors ';protocolCoreJS/test ;protocolCoreJS/fullLinkJS'
