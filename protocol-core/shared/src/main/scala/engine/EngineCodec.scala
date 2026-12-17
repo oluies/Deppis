@@ -112,6 +112,26 @@ final class EngineCodec(engine: Engine):
           .sendMessage(str(args, "pairId"), str(args, "plaintext"))
           .map(n => ujson.Obj("queued" -> n))
 
+      // Contacts and fan-out (design/multi-device.md §4.2, §4.4).
+      case "assignContact" =>
+        engine
+          .assignContact(str(args, "pairId"), str(args, "contact"))
+          .map(_ => ujson.Obj())
+      case "assignSelf" =>
+        engine.assignSelf(str(args, "pairId")).map(_ => ujson.Obj())
+      case "sendToContact" =>
+        engine
+          .sendToContact(str(args, "contact"), str(args, "plaintext"))
+          .map(n => ujson.Obj("queued" -> n))
+      case "contacts" =>
+        Right(
+          ujson.Obj.from(
+            engine.contacts.toSeq
+              .sortBy(_._1)
+              .map((name, pairs) => name -> ujson.Arr.from(pairs.toSeq.sorted))
+          )
+        )
+
       case "tick" =>
         engine.tick(long(args, "roundId")).map { d =>
           // Emit as a JSON number explicitly (a bare Long would render as a string). The echo shares
@@ -136,6 +156,14 @@ final class EngineCodec(engine: Engine):
       ujson.Obj(
         "event" -> "messageReceived",
         "pairId" -> pairId,
+        "plaintext" -> plaintext,
+        "receivedAt" -> jsonNumber(at)
+      )
+    case EngineEvent.SentCopyReceived(pairId, contact, plaintext, at) =>
+      ujson.Obj(
+        "event" -> "sentCopy",
+        "pairId" -> pairId,
+        "contact" -> contact,
         "plaintext" -> plaintext,
         "receivedAt" -> jsonNumber(at)
       )

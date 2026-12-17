@@ -82,6 +82,12 @@ final class RoundStack extends AutoCloseable:
     private val pairs = mutable.Map.empty[String, String] // peer name -> pairId
 
     def pairId(peer: Device): String = pairs(peer.name)
+
+    /** The same, for a device reached through a type projection (`RoundStack#Device`). */
+    def pairIdWith(peer: RoundStack#Device): String = pairs(peer.name)
+
+    /** (contact, plaintext) for every sent-copy a sibling delivered here (multi-device.md §4.4). */
+    val sentCopies = mutable.ArrayBuffer.empty[(String, String)]
     def send(peer: Device, text: String): Unit =
       engine.sendMessage(pairId(peer), text).fold(e => throw AssertionError(e.toString), _ => ())
 
@@ -90,6 +96,7 @@ final class RoundStack extends AutoCloseable:
       engine.tick(round).left.foreach(e => throw AssertionError(s"$name tick $round: $e"))
       engine.drainEvents().foreach {
         case EngineEvent.MessageReceived(p, t, _) => received += ((p, t, round))
+        case EngineEvent.SentCopyReceived(_, c, t, _) => sentCopies += ((c, t))
         case _ => ()
       }
 

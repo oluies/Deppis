@@ -35,7 +35,19 @@ class MultiDeviceRoundSpec extends AnyFunSuite:
     def contacts(device: RoundStack#Device): Map[String, Set[String]] = t044
     def renameContact(device: RoundStack#Device, contact: String, newName: String): Unit = t044
 
-  private val md: MultiDevice = NotYet
+  /** T045 is in: contacts and fan-out run on the engine. T044's operations are still [[NotYet]]. */
+  private object Engine045 extends MultiDevice:
+    def assign(device: RoundStack#Device, peer: RoundStack#Device, contact: String): Unit =
+      val pid = device.pairIdWith(peer)
+      val r =
+        if contact == engine.Engine.SelfContact then device.engine.assignSelf(pid)
+        else device.engine.assignContact(pid, contact)
+      r.left.foreach(e => fail(s"assign ${device.name} -> ${peer.name}: $e"))
+    def sendToContact(from: RoundStack#Device, contact: String, text: String): Unit =
+      from.engine.sendToContact(contact, text).left.foreach(e => fail(s"send: $e"))
+    export NotYet.{link, pairedLabels, contacts, renameContact}
+
+  private val md: MultiDevice = Engine045
 
   private def tag(d: RoundStack#Device) = RoundStack.hex(NotifyDigest.labelTag(d.label))
 
@@ -86,7 +98,7 @@ class MultiDeviceRoundSpec extends AnyFunSuite:
         stack.run(Seq(d1, d2, b1, b2), 1, 120)()
         assert(d1.texts.contains("hello alice") && d2.texts.contains("hello alice"))
         assert(b1.texts.contains("hello bob") && b2.texts.contains("hello bob"))
-        assert(d2.texts.exists(_.contains("hello bob")), "d2 holds the sent-copy")
+        assert(d2.sentCopies.contains(("bob", "hello bob")), "d2 holds the sent-copy")
       finally stack.close()
     }
 
