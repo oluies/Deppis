@@ -82,7 +82,7 @@ class MultiDeviceRoundSpec extends AnyFunSuite:
     finally stack.close()
 
   test("two-device delivery over a server round: one send reaches both devices and the sibling"):
-    pendingUntilFixed {
+    locally {
       val stack = RoundStack()
       try
         val (d1, d2) = (stack.device("alice-d1"), stack.device("alice-d2"))

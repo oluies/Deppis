@@ -374,10 +374,12 @@ until offline-delegation Phase 4:
    `SentCopyReceived` event, with a one-byte content kind (text / sent-copy). A sent-copy is
    honoured only on a self pair, so a contact can't forge one. Tests: `ContactsCrossSpec` (JVM +
    Scala.js). The raised limits (4,096-bit digest, `MaxPairs`) are still to do.
-   **Blocker found:** a pair's responder can't send until the initiator's first message arrives
-   (`DoubleRatchet.canSend`). With fan-out, many pairs carry traffic in one direction only, so a
-   responder's copies can wait forever: the T043 two-device delivery tests still fail for exactly
-   that reason. The same gap exists for a single device whose initiator never writes first.
+   **Fixed: pairs now open.** A pair's responder can't send until the initiator's first frame
+   arrives (`DoubleRatchet.canSend`), and with fan-out many pairs carry traffic one way only. The
+   initiator now keeps offering an ack-only opening frame, in slots that would otherwise carry
+   cover, until it hears from the responder, which answers that first frame once. Real acks go
+   first, and opening frames rotate, so an offline responder delays nobody. The T043 two-device
+   delivery tests (engine and server round) now pass. `PairOpeningCrossSpec` covers it.
 3. Self pairs, `INTRO` and `REVOKE` control kinds (T044).
 4. Sync items and merge rules (T044).
 5. Flutter: link a device by QR, the device list, and the "added a device" notice.
