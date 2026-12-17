@@ -52,18 +52,26 @@ class MultiDeviceCrossSpec extends AnyFunSuite:
     val be = FakeBackend()
     private var secrets = 0
 
+    /** pairId of every hand-made pair, by (device, peer) in both orders. */
+    val pairIds = mutable.Map.empty[(String, String), String]
+
     final class Device(val user: String, val name: String):
+      val world: World = World.this
       val label: Array[Byte] = s"$user/$name".getBytes("UTF-8")
       val rec = RecordingTransport(be.transport())
       val engine: Engine = Engine(Some(rec), clientLabel = label)
 
       /** (pairId, plaintext, round) for every message this device received. */
       val inbox = mutable.ArrayBuffer.empty[(String, String, Long)]
+
+      /** (contact, plaintext) for every sent-copy a sibling delivered to this device. */
+      val sentCopies = mutable.ArrayBuffer.empty[(String, String)]
       def tick(r: Long): Unit =
         rec.round = r
         engine.tick(r).left.foreach(e => fail(s"$user/$name tick $r: $e"))
         engine.drainEvents().foreach {
           case EngineEvent.MessageReceived(p, t, _) => inbox += ((p, t, r))
+          case EngineEvent.SentCopyReceived(_, c, t, _) => sentCopies += ((c, t))
           case _ => ()
         }
       def texts: Seq[String] = inbox.map(_._2).toSeq
@@ -82,6 +90,7 @@ class MultiDeviceCrossSpec extends AnyFunSuite:
       a.engine.confirmBuddy(pa.pairId, matched = true).toOption.get
       b.engine.confirmBuddy(pb.pairId, matched = true).toOption.get
       a.engine.drainEvents(); b.engine.drainEvents()
+      pairIds((a.toString, b.toString)) = pa.pairId; pairIds((b.toString, a.toString)) = pa.pairId
       pa.pairId
 
     def run(devices: Seq[Device], from: Long, to: Long): Unit =
@@ -145,7 +154,21 @@ class MultiDeviceCrossSpec extends AnyFunSuite:
     def removeContact(device: World#Device, contact: String): Unit = t044
     def revokeDevice(by: World#Device, revoked: World#Device): Unit = t044
 
-  private val md: MultiDevice = NotYet
+  /** T045 is in: contacts and fan-out run on the engine. T044's operations are still [[NotYet]]. */
+  private object Engine045 extends MultiDevice:
+    private def pid(d: World#Device, peer: World#Device): String =
+      d.world.pairIds((d.toString, peer.toString))
+    def assign(device: World#Device, peer: World#Device, contact: String): Unit =
+      val r =
+        if contact == Engine.SelfContact then device.engine.assignSelf(pid(device, peer))
+        else device.engine.assignContact(pid(device, peer), contact)
+      r.left.foreach(e => fail(s"assign $device -> $peer: $e"))
+    def sendToContact(from: World#Device, contact: String, text: String): Unit =
+      from.engine.sendToContact(contact, text).left.foreach(e => fail(s"send from $from: $e"))
+    export NotYet.{link, addContactDevice, pairedLabels, introSecretsHeld, sendIntro, sendRevoke}
+    export NotYet.{contacts, renameContact, removeContact, revokeDevice}
+
+  private val md: MultiDevice = Engine045
 
   private def lbl(d: World#Device): String = hex(d.label)
 
@@ -204,7 +227,7 @@ class MultiDeviceCrossSpec extends AnyFunSuite:
       w.run(Seq(d1, d2, b1, b2), 1, 120)
       assert(d1.texts.contains("hello alice") && d2.texts.contains("hello alice"))
       assert(b1.texts.contains("hello bob") && b2.texts.contains("hello bob"))
-      assert(d2.texts.exists(_.contains("hello bob")), "d2 holds the sent-copy of d1's message")
+      assert(d2.sentCopies.contains(("bob", "hello bob")), "d2 holds the sent-copy of d1's message")
     }
 
   test("limits: 512 contacts at the device cap fit (MaxPairs = 2,051, a 4,096-bit digest)"):

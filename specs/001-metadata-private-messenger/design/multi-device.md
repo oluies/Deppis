@@ -370,6 +370,14 @@ until offline-delegation Phase 4:
    two-device delivery, linking and partition convergence are pending behind the same seam.
 2. Contact layer and fan-out (T045), with no linking yet: contacts with several devices paired by
    hand.
+   **Engine part landed:** `assignContact`, `assignSelf`, `sendToContact` (all or nothing) and the
+   `SentCopyReceived` event, with a one-byte content kind (text / sent-copy). A sent-copy is
+   honoured only on a self pair, so a contact can't forge one. Tests: `ContactsCrossSpec` (JVM +
+   Scala.js). The raised limits (4,096-bit digest, `MaxPairs`) are still to do.
+   **Blocker found:** a pair's responder can't send until the initiator's first message arrives
+   (`DoubleRatchet.canSend`). With fan-out, many pairs carry traffic in one direction only, so a
+   responder's copies can wait forever: the T043 two-device delivery tests still fail for exactly
+   that reason. The same gap exists for a single device whose initiator never writes first.
 3. Self pairs, `INTRO` and `REVOKE` control kinds (T044).
 4. Sync items and merge rules (T044).
 5. Flutter: link a device by QR, the device list, and the "added a device" notice.

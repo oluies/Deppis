@@ -111,6 +111,12 @@ sealed trait EngineEvent
 object EngineEvent:
   final case class BuddyConfirmed(pairId: String, safetyNumber: String) extends EngineEvent
   final case class MessageReceived(pairId: String, plaintext: String, at: Long) extends EngineEvent
+
+  /** A sent-copy from one of the user's OWN other devices (design/multi-device.md §4.4): "I sent
+    * `plaintext` to `contact`". Only ever emitted for a pair assigned as self; the same payload on
+    * any other pair is dropped, so a contact cannot forge what the user sent. */
+  final case class SentCopyReceived(pairId: String, contact: String, plaintext: String, at: Long)
+      extends EngineEvent
   final case class Notified(roundId: Long) extends EngineEvent
   final case class PrivacyStatus(backend: String, metadataPrivate: Boolean, label: String)
       extends EngineEvent
@@ -243,6 +249,11 @@ final class Engine(
 ):
   private var book = BuddyBook.empty
   private val outbox = mutable.Map.empty[String, Vector[Array[Byte]]]
+
+  /** Which contact each pair belongs to (design/multi-device.md §4.2). A contact is a person; a
+    * pair is one of that person's devices. `None` (no entry) = a pair not yet assigned. Presentation
+    * metadata only: it never changes what a pair puts on the wire. */
+  private val contactOf = mutable.Map.empty[String, Engine.Contact]
   private val events = mutable.ArrayBuffer.empty[EngineEvent]
   // Per-buddy delivery runtime: the role fixes the token direction; counters are non-recurrent.
   private val runtime = mutable.Map.empty[String, BuddyRuntime]
@@ -1426,6 +1437,7 @@ final class Engine(
       case Right(nb) =>
         book = nb
         outbox.remove(pairId)
+        contactOf.remove(pairId)
         runtime
           .remove(pairId)
           .foreach(_.wipeAll()) // rekey secrets + buffers + retained (MK, HK) pairs
@@ -1438,20 +1450,71 @@ final class Engine(
   /** Frame + enqueue a message for the next round to a confirmed buddy. Returns the queue depth;
     * never echoes the plaintext (Constitution II). Real delivery is layered on the backend. */
   def sendMessage(pairId: String, plaintext: String): Either[EngineError, Int] =
+    confirmed(pairId).flatMap(_ => enqueue(pairId, Engine.textPayload(plaintext)))
+
+  /** File `pairId` under the contact `name` (design/multi-device.md §4.2): one of that person's
+    * devices. Re-assigning moves it. */
+  def assignContact(pairId: String, name: String): Either[EngineError, Unit] =
+    if name.isEmpty then Left(EngineError("invalid_arg", "contact name must not be empty"))
+    else confirmed(pairId).map(_ => contactOf(pairId) = Engine.Contact.Named(name))
+
+  /** Mark `pairId` as a pair with one of the user's OWN other devices (the self contact). Only a
+    * self pair delivers sent-copies. */
+  def assignSelf(pairId: String): Either[EngineError, Unit] =
+    confirmed(pairId).map(_ => contactOf(pairId) = Engine.Contact.Self)
+
+  /** Contact name → its pair ids; the self contact under [[Engine.SelfContact]]. Presentation only. */
+  def contacts: Map[String, Set[String]] =
+    contactOf.toSeq
+      .groupMap {
+        case (_, Engine.Contact.Self) => Engine.SelfContact
+        case (_, Engine.Contact.Named(n)) => n
+      }(_._1)
+      .view
+      .mapValues(_.toSet)
+      .toMap
+
+  /** Send `plaintext` to every device of contact `name`, and a sent-copy to each of the user's own
+    * other devices (design/multi-device.md §4.4). Each copy is a separate head on its own pair, so no
+    * two share bytes or tokens. All or nothing: if any copy can't be framed, nothing is queued.
+    * Returns how many copies were queued. */
+  def sendToContact(name: String, plaintext: String): Either[EngineError, Int] =
+    val targets = pairsOf(Engine.Contact.Named(name))
+    val siblings = pairsOf(Engine.Contact.Self)
+    if targets.isEmpty then
+      Left(EngineError("unknown_contact", "no confirmed device for that contact"))
+    else
+      for
+        text <- Engine.textPayload(plaintext)
+        copy <- Engine.sentCopyPayload(name, plaintext)
+      yield
+        targets.foreach(enqueuePadded(_, text))
+        siblings.foreach(enqueuePadded(_, copy))
+        targets.size + siblings.size
+
+  private def pairsOf(c: Engine.Contact): Seq[String] =
+    contactOf
+      .collect {
+        case (pid, `c`) if book.get(pid).exists(_.state == BuddyState.Confirmed) => pid
+      }
+      .toSeq
+      .sorted
+
+  private def confirmed(pairId: String): Either[EngineError, Unit] =
     book.get(pairId) match
-      case Some(r) if r.state == BuddyState.Confirmed =>
-        Frame.pad(
-          plaintext.getBytes(UTF_8),
-          MsgPayloadInner
-        ) match // padded message region; the ARQ [ackSeq][msgSeq] header is prepended at send time
-          case Right(fr) =>
-            val q = outbox.getOrElse(pairId, Vector.empty) :+ fr
-            outbox(pairId) = q
-            Right(q.size)
-          case Left(_) =>
-            // Fixed message — length is derivable from plaintext, so do not report it.
-            Left(EngineError("message_too_long", "message exceeds the frame payload limit"))
+      case Some(r) if r.state == BuddyState.Confirmed => Right(())
       case _ => Left(EngineError("unknown_pair", "no confirmed buddy for that pair"))
+
+  private def enqueue(
+      pairId: String,
+      padded: Either[EngineError, Array[Byte]]
+  ): Either[EngineError, Int] =
+    padded.map(enqueuePadded(pairId, _))
+
+  private def enqueuePadded(pairId: String, fr: Array[Byte]): Int =
+    val q = outbox.getOrElse(pairId, Vector.empty) :+ fr
+    outbox(pairId) = q
+    q.size
 
   /** Advance the client schedule by one round. Emits exactly one shape-identical plan: a real
     * frame if one is queued (for any buddy), else a carrier — the decision never reveals which.
@@ -1869,9 +1932,17 @@ final class Engine(
                   rt.highRecv = msgSeq // advance only on successful delivery
                   rt.clearAck() // the cached ack-only frame is now stale
                   rt.stepsSinceFold += 1 // a content step toward the rekey cadence
-                  emit(
-                    EngineEvent.MessageReceived(pid, new String(p, UTF_8), roundId)
-                  )
+                  // Content kind (multi-device.md §4.4). A sent-copy is honoured only on a
+                  // self pair; anything else (a contact's forged sent-copy, an unknown kind)
+                  // is dropped. The sequence is consumed either way, so a bad frame from the
+                  // peer can't wedge its stop-and-wait.
+                  Engine.decodeContent(p) match
+                    case Some(Engine.Content.Text(t)) =>
+                      emit(EngineEvent.MessageReceived(pid, t, roundId))
+                    case Some(Engine.Content.SentCopy(to, t))
+                        if contactOf.get(pid).contains(Engine.Contact.Self) =>
+                      emit(EngineEvent.SentCopyReceived(pid, to, t, roundId))
+                    case _ => ()
                 }
 
   private def dropHead(pid: String, q: Vector[Array[Byte]]): Unit =
@@ -1881,3 +1952,59 @@ final class Engine(
   /** Active (non-removed) buddy count — presentation helper; carries no key material. */
   def buddyCount: Int = book.size
   def confirmedCount: Int = book.confirmedCount
+
+/** Contacts and the content encoding (design/multi-device.md §4.2, §4.4). */
+object Engine:
+  /** The name `contacts` reports the user's own other devices under. */
+  val SelfContact: String = "self"
+
+  /** What a pair is: one of a named person's devices, or one of the user's own (self). */
+  enum Contact:
+    case Self
+    case Named(name: String)
+
+  /** A content message, after the ratchet and ARQ layers. */
+  enum Content:
+    case Text(plaintext: String)
+    case SentCopy(contact: String, plaintext: String)
+
+  /** Content payloads open with ONE kind byte, inside the `Frame.pad` length prefix (so byte 0 of
+    * the padded region stays the length's high byte, 0, and never looks like a control tag). */
+  private val KindText: Byte = 0
+  private val KindSentCopy: Byte = 1
+
+  private def padded(payload: Array[Byte]): Either[EngineError, Array[Byte]] =
+    Frame
+      .pad(payload, ArqFrame.PayloadBytes)
+      // Fixed message: the length is derivable from the plaintext, so do not report it.
+      .left
+      .map(_ => EngineError("message_too_long", "message exceeds the frame payload limit"))
+
+  /** `[KindText][utf-8 text]`, padded. */
+  def textPayload(plaintext: String): Either[EngineError, Array[Byte]] =
+    padded(KindText +: plaintext.getBytes(UTF_8))
+
+  /** `[KindSentCopy][contact length (1)][contact utf-8][text utf-8]`, padded. */
+  def sentCopyPayload(contact: String, plaintext: String): Either[EngineError, Array[Byte]] =
+    val c = contact.getBytes(UTF_8)
+    if c.length > 255 then Left(EngineError("invalid_arg", "contact name too long"))
+    else padded(Array(KindSentCopy, c.length.toByte) ++ c ++ plaintext.getBytes(UTF_8))
+
+  /** The inverse of the two encoders above; `None` for anything else (an unknown kind, a truncated
+    * sent-copy), which the receiver drops. */
+  def decodeContent(p: Array[Byte]): Option[Content] =
+    if p.isEmpty then None
+    else
+      p(0) match
+        case KindText => Some(Content.Text(new String(p, 1, p.length - 1, UTF_8)))
+        case KindSentCopy if p.length >= 2 =>
+          val n = p(1) & 0xff
+          if p.length < 2 + n then None
+          else
+            Some(
+              Content.SentCopy(
+                new String(p, 2, n, UTF_8),
+                new String(p, 2 + n, p.length - 2 - n, UTF_8)
+              )
+            )
+        case _ => None

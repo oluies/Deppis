@@ -13,6 +13,10 @@ runtime. Messages are JSON; `apiVersion` is mandatory on every call.
 | `confirmBuddy` | `{ pairId, matched: bool, kemCiphertext?: base64, kemConfirmTag?: base64, initiatorConfirmTag?: base64 }` | Confirm/reject pairing after safety-number comparison. Initiator: carries the responder's `kemCiphertext` + `kemConfirmTag` to key-confirm, and its result returns `initiatorConfirmTag`. Responder: carries the initiator's `initiatorConfirmTag` here to verify before it confirms (bidirectional key confirmation). |
 | `removeBuddy` | `{ pairId }` | Remove buddy; stops delivery without leaking prior existence (FR-018). |
 | `sendMessage` | `{ pairId, plaintext }` | Frame + content-encrypt + enqueue for next round. |
+| `assignContact` | `{ pairId, contact }` | File a confirmed pair under a contact (a person); the pair is one of that person's devices (multi-device.md §4.2). |
+| `assignSelf` | `{ pairId }` | Mark a confirmed pair as one with the user's OWN other device. Only such a pair delivers sent-copies. |
+| `sendToContact` | `{ contact, plaintext }` | Send to every device of `contact`, plus a sent-copy to each own other device; all or nothing. Returns `{ queued }`. |
+| `contacts` | `{}` | Contact name → its pair ids (own devices under `"self"`). |
 | `tick` | `{ roundId }` | Advance the client schedule: emit one frame (real or carrier) + retrieval. |
 | `setSchedule` | `{ intervalParams }` | Update the user-controlled retrieval schedule (FR-005). |
 
@@ -22,9 +26,17 @@ runtime. Messages are JSON; `apiVersion` is mandatory on every call.
 |---|---|---|
 | `buddyConfirmed` | `{ pairId, safetyNumber }` | Pairing established. |
 | `messageReceived` | `{ pairId, plaintext, receivedAt }` | Decrypted incoming message. |
+| `sentCopy` | `{ pairId, contact, plaintext, receivedAt }` | One of the user's own devices sent `plaintext` to `contact`. Emitted only for a pair assigned as self. |
 | `notified` | `{ roundId }` | "Some buddy has mail" — which buddy is NOT exposed (FR-004). |
 | `privacyStatus` | `{ backend, metadataPrivate: bool, label }` | Drives the mandatory UI label (FR-016). |
 | `error` | `{ code, message }` | Never includes secret-dependent detail (Constitution II). |
+
+### Content and its size
+
+Every content message opens with one kind byte: `0` text, `1` a sent-copy (with the contact's name
+length and name before the text). A text message therefore carries at most 153 bytes of UTF-8
+(the 156-byte payload minus the 2-byte length prefix and the kind byte); a sent-copy fits less,
+by the contact name. `message_too_long` reports either.
 
 ### Integers on the wire (`roundId`, `receivedAt`)
 

@@ -246,7 +246,9 @@ class RoundTransportSpec extends AnyFunSuite:
     // shrank by 16 bytes vs. the raw ratchet inner. A message at the new cap delivers intact; one that
     // would have fit the raw inner but not the ARQ-reduced cap is rejected at sendMessage.
     val (alice, bob, pairId, _, tb) = sharedPair()
-    val maxMsg = "x" * (DoubleRatchet.InnerSize - 16 - 2) // ARQ header(16) + Frame length prefix(2)
+    // ARQ header (16) + Frame length prefix (2) + content kind byte (1, multi-device.md §4.4).
+    val maxMsg = "x" * (DoubleRatchet.InnerSize - 16 - 2 - 1)
+    assert(alice.sendMessage(pairId, maxMsg + "x").isLeft, "one byte over the cap is rejected")
     assert(alice.sendMessage(pairId, maxMsg).isRight)
     alice.tick(1); tb.signalMail(pairKeyOf("shared")); bob.tick(2)
     assert(msgs(bob) == Seq(maxMsg), "a max-length message round-trips through the ARQ inner block")
