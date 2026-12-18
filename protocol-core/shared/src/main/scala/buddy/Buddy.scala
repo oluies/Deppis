@@ -4,13 +4,24 @@ package buddy
   *
   *   - A pair has exactly one relationship; re-adding an active pair is rejected (no dup, FR-002).
   *   - States: Pending -> Confirmed (safety number matched) or -> Removed (mismatch / removal).
-  *   - The active-buddy count is capped at 512 (FR-015); the 513th add is rejected predictably.
+  *   - The book holds PAIRS, one per peer device. It is capped at `MaxPairs`; the next add is
+  *     rejected predictably. FR-015's 512 is a limit on CONTACTS (people), enforced by the engine's
+  *     contact layer: at most `MaxBuddies` contacts of up to `MaxDevices` devices each, plus the
+  *     user's own other devices (design/multi-device.md §4.2).
   *   - Removal stops future delivery (FR-018) without deleting history that would be needed to
   *     avoid re-creating a duplicate.
   *
   * Immutable: every mutator returns a new `BuddyBook`. */
 object Buddy:
+  /** Contacts (people) per user: FR-015's target. */
   val MaxBuddies: Int = 512
+
+  /** Devices per user, own and each contact's (design/multi-device.md §4.2, proposed). */
+  val MaxDevices: Int = 4
+
+  /** Pairs a device can hold: every device of every contact plus the user's other devices,
+    * 512 × 4 + 3 = 2,051. The notify digest (`notify.Notification.MaxBits`) is sized above this. */
+  val MaxPairs: Int = MaxBuddies * MaxDevices + (MaxDevices - 1)
 
   enum BuddyState:
     case Pending, Confirmed, Removed
@@ -31,7 +42,7 @@ object Buddy:
   )
 
   final class BuddyBook private (private val rels: Map[String, BuddyRelationship]):
-    /** Active (non-removed) buddies — the quantity the 512 cap applies to. */
+    /** Active (non-removed) pairs — the quantity `MaxPairs` applies to. */
     def size: Int = rels.valuesIterator.count(_.state != BuddyState.Removed)
     def confirmedCount: Int = rels.valuesIterator.count(_.state == BuddyState.Confirmed)
     def get(pairId: String): Option[BuddyRelationship] = rels.get(pairId)
@@ -40,12 +51,12 @@ object Buddy:
       * the ACTIVE set (non-Removed) — to compute notify-bit ambiguity (T041c): a confirmed buddy's set
       * bit is a guaranteed hit only if no other ACTIVE relationship (Pending included, for the confirm
       * window) shares its rotated bit that round. Removed entries are kept here only for duplicate-add
-      * detection and are excluded from that count, so the ambiguity set stays bounded by the 512 cap. */
+      * detection and are excluded from that count, so the ambiguity set stays bounded by `MaxPairs`. */
     def relationships: Iterable[BuddyRelationship] = rels.values
 
     def add(rel: BuddyRelationship): Either[String, BuddyBook] =
       if rels.get(rel.pairId).exists(_.state != BuddyState.Removed) then Left("duplicate buddy")
-      else if size >= MaxBuddies then Left(s"buddy cap $MaxBuddies reached")
+      else if size >= MaxPairs then Left(s"pair cap $MaxPairs reached")
       else Right(BuddyBook(rels.updated(rel.pairId, rel)))
 
     def confirm(pairId: String, matched: Boolean): Either[String, BuddyBook] =

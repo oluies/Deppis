@@ -129,3 +129,33 @@ class ContactsCrossSpec extends AnyFunSuite:
     }
     val copy = events.find(_("event").str == "sentCopy").getOrElse(fail(s"no sentCopy in $events"))
     assert(copy("contact").str == "bob" && copy("plaintext").str == "hi" && copy("pairId").str == s)
+
+  test("limits: at most MaxDevices devices per contact, MaxDevices - 1 of your own"):
+    val net = Net()
+    val d1 = net.dev("d1")
+    val bobs = (1 to buddy.Buddy.MaxDevices + 1).map(i => net.dev(s"b$i"))
+    val pids = bobs.map(net.pair(d1, _))
+    pids
+      .take(buddy.Buddy.MaxDevices)
+      .foreach(p => assert(d1.engine.assignContact(p, "bob").isRight))
+    assert(d1.engine.assignContact(pids.last, "bob").left.map(_.code) == Left("device_limit"))
+    assert(d1.engine.assignContact(pids.head, "bob").isRight, "re-assigning a member is fine")
+    val own = (1 to buddy.Buddy.MaxDevices).map(i => net.pair(d1, net.dev(s"own$i")))
+    own.take(buddy.Buddy.MaxDevices - 1).foreach(p => assert(d1.engine.assignSelf(p).isRight))
+    assert(d1.engine.assignSelf(own.last).left.map(_.code) == Left("device_limit"), "d1 is the 4th")
+
+  test("limits: at most MaxBuddies contacts"):
+    val net = Net()
+    val d1 = net.dev("d1")
+    val pids = (0 to buddy.Buddy.MaxBuddies).map(i => net.pair(d1, net.dev(s"c$i")))
+    pids
+      .take(buddy.Buddy.MaxBuddies)
+      .zipWithIndex
+      .foreach((p, i) => assert(d1.engine.assignContact(p, s"contact$i").isRight))
+    assert(
+      d1.engine.assignContact(pids.last, "one too many").left.map(_.code) == Left("contact_limit")
+    )
+    assert(
+      d1.engine.assignContact(pids.last, "contact0").isRight,
+      "an existing contact still takes devices"
+    )

@@ -150,7 +150,7 @@ domain) kept **separate** from the AEAD key, so the public token can never revea
 
 ## 5. Receiving — notify before retrieval (US2/US3, FR-004)
 
-On each `tick`, the engine first fetches the round's **notify digest** (512 one-hot bits). It reads
+On each `tick`, the engine first fetches the round's **notify digest** (4,096 one-hot bits, one per pair). It reads
 the store **only** for buddies whose bit is set — so it never issues a recurring read for an idle
 buddy (FR-014). A retrieved frame is AEAD-decrypted and unpadded; `notified` is always emitted
 *before* `messageReceived`.
@@ -164,7 +164,7 @@ sequenceDiagram
     participant UI as Bob UI
 
     BE->>NT: fetchDigest(r, Bob-label)
-    NT-->>BE: digest (512 bits, carrier = all-zero if no mail)
+    NT-->>BE: digest (4,096 bits, carrier = all-zero if no mail)
     BE->>BE: for each Confirmed buddy:<br/>NotifyDigest.isSet(digest, bit(pairKey)) ?
     alt bit set for this buddy
         BE-->>UI: emit Notified(r)

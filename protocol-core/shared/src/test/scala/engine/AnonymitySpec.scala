@@ -42,7 +42,7 @@ class AnonymitySpec extends AnyFunSuite:
     def submit(t: Array[Byte], f: Array[Byte]): Boolean =
       submits += ((t.toVector, f.toVector)); store(t.toVector.toString) = f; true
     def fetchDigest(roundId: Long, clientLabel: Array[Byte]): Array[Byte] =
-      val out = new Array[Byte](64)
+      val out = new Array[Byte](NotifyDigest.Bytes)
       for pk <- pendingMail do
         val b = bitOf(pk, roundId); out(b >> 3) = (out(b >> 3) | (1 << (b & 7))).toByte
       pendingMail.clear(); out

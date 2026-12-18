@@ -2,12 +2,16 @@ package engine
 
 import token.RetrievalToken
 
-/** The PING notify digest layout (T041b): 512 one-hot buddy bits (FR-015), one per buddy. The
+/** The PING notify digest layout (T041b): one-hot bits, one per pair (`notify.Notification.MaxBits`,
+  * 4,096 since design/multi-device.md §4.2). The
   * single source of truth for the per-buddy bit derivation — the engine and every test/e2e must use
   * this, so a change can't silently leave a test mirroring stale logic. */
 object NotifyDigest:
-  /** Digest size in bits (= obsd `MAX_BIT`, 64 bytes). */
-  val Bits: Int = 512
+  /** Digest size in bits (= `notify.Notification.MaxBits` = obsd `MAX_BIT`). */
+  val Bits: Int = _root_.notify.Notification.MaxBits
+
+  /** Digest size in bytes. */
+  val Bytes: Int = _root_.notify.Notification.DigestBytes
 
   /** The bit a pair signals/checks IN A GIVEN ROUND, derived from the shared pair key AND the public
     * round id (so both sides agree without any extra channel).

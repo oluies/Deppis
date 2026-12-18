@@ -135,6 +135,26 @@ capped separately, sized for a full contact list at the device cap:
 The exact values are set in T045 against measured digest and enclave costs. They must stay
 network-wide constants, since a per-user digest size would be a fingerprint.
 
+**Landed (T045):** `Notification.MaxBits` = 4,096 (512 B), shared by `NotifyDigest` and obsd's
+`DIGEST_BYTES`; `Buddy.MaxPairs` = 2,051 caps the pair book; the contact layer allows at most
+`MaxBuddies` = 512 contacts of `MaxDevices` = 4 devices, and 3 own other devices
+(`contact_limit` / `device_limit`).
+
+**Measured cost.** obsd's oblivious aggregation visits the whole digest for every
+(client, signal), so its work is clients × signals × digest size. Timed in release mode:
+
+| Signals × clients per round | 64 B, byte scan | 512 B, byte scan | 512 B, 64-bit word scan |
+|---|---|---|---|
+| 1,000 × 100 | 10 ms | 78 ms | 11 ms |
+| 5,000 × 500 | 252 ms | 1,871 ms | 262 ms |
+
+The constant-time scan now works on 64-bit words: still every word for every (client, signal),
+with 8× fewer operations, which cancels the larger digest. The byte layout clients read is
+unchanged. The quadratic shape remains: around 10,000 active clients a round would take on the
+order of 10 s against a 15 s round, so a larger deployment needs a sub-quadratic oblivious
+aggregation (for example sort-based) before then, whatever the digest size.
+Each digest fetch and sealed digest also grows from 64 B to 512 B.
+
 ### 4.3 Linking a device, and introductions
 
 **Linking.** A new device D2 pairs with an existing device D1 out of band, exactly as two buddies

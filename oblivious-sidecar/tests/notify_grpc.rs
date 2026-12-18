@@ -103,7 +103,7 @@ async fn a_huge_round_id_does_not_wipe_existing_rounds() {
 #[tokio::test]
 async fn out_of_range_bit_is_dropped_not_panicked() {
     let svc = NotificationServer::new(KEY);
-    signal(&svc, 1, seal(1, MAX_BIT, b"alice", 1)).await; // bit == MAX_BIT (512) out of range
+    signal(&svc, 1, seal(1, MAX_BIT, b"alice", 1)).await; // bit == MAX_BIT out of range
     assert!(fetch(&svc, 1, b"alice").await.iter().all(|&b| b == 0));
 }
 

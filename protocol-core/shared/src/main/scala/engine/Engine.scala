@@ -1127,7 +1127,7 @@ final class Engine(
       case Left(reason) =>
         wipe(contentRoot)
         wipe(addrKey) // not retained in a relationship on this path either
-        // reason is a fixed, non-secret string ("duplicate buddy" / "buddy cap 512 reached").
+        // reason is a fixed, non-secret string ("duplicate buddy" / "pair cap 2051 reached").
         Left(EngineError("add_failed", reason))
 
   /** PQ responder add: `encaps` to the initiator's hybrid public key, fold the shared secret into the
@@ -1465,12 +1465,31 @@ final class Engine(
     * devices. Re-assigning moves it. */
   def assignContact(pairId: String, name: String): Either[EngineError, Unit] =
     if name.isEmpty then Left(EngineError("invalid_arg", "contact name must not be empty"))
-    else confirmed(pairId).map(_ => contactOf(pairId) = Engine.Contact.Named(name))
+    else
+      val c = Engine.Contact.Named(name)
+      val names = contactOf.valuesIterator.collect { case Engine.Contact.Named(n) => n }.toSet
+      for
+        _ <- confirmed(pairId)
+        _ <- Either.cond(
+          names(name) || names.size < Buddy.MaxBuddies,
+          (),
+          EngineError("contact_limit", "contact limit reached")
+        )
+        _ <- roomFor(pairId, c, Buddy.MaxDevices)
+      yield contactOf(pairId) = c
 
   /** Mark `pairId` as a pair with one of the user's OWN other devices (the self contact). Only a
     * self pair delivers sent-copies. */
   def assignSelf(pairId: String): Either[EngineError, Unit] =
-    confirmed(pairId).map(_ => contactOf(pairId) = Engine.Contact.Self)
+    for
+      _ <- confirmed(pairId)
+      _ <- roomFor(pairId, Engine.Contact.Self, Buddy.MaxDevices - 1) // this device is the 4th
+    yield contactOf(pairId) = Engine.Contact.Self
+
+  /** Can `pairId` join `c` without exceeding `max` devices? Re-assigning a pair already there is. */
+  private def roomFor(pairId: String, c: Engine.Contact, max: Int): Either[EngineError, Unit] =
+    val others = contactOf.count((pid, cc) => cc == c && pid != pairId)
+    Either.cond(others < max, (), EngineError("device_limit", "device limit reached"))
 
   /** Contact name → its pair ids; the self contact under [[Engine.SelfContact]]. Presentation only. */
   def contacts: Map[String, Set[String]] =
@@ -1793,7 +1812,7 @@ final class Engine(
         .filter(_.state == BuddyState.Confirmed)
         .map(rel => (pid, rt, rel, NotifyDigest.bit(rel.addrKey, readRound)))
     }
-    // How many of THIS client's ACTIVE relationships (Pending ∪ Confirmed — bounded by the 512 cap)
+    // How many of THIS client's ACTIVE relationships (Pending ∪ Confirmed — bounded by `MaxPairs`)
     // map to each bit this round. Pending is included because a peer that confirmed first signals
     // during our confirm window. A confirmed candidate is safe to serve only if its bit is unique
     // across this set (else the set bit might be another party's, so serving the confirmed buddy
