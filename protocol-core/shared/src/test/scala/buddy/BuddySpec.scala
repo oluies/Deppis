@@ -27,17 +27,18 @@ class BuddySpec extends AnyFunSuite:
     assert(removed.size == 0)
     assert(removed.add(rel("p1")).isRight)
 
-  // T024a — the 512-buddy cap (FR-015)
-  test("accepts up to 512 buddies and rejects the 513th predictably (FR-015)"):
-    val full = (1 to MaxBuddies).foldLeft(BuddyBook.empty) { (book, i) =>
+  // T024a — the pair cap (FR-015's 512 contacts × MaxDevices, design/multi-device.md §4.2)
+  test("accepts up to MaxPairs pairs and rejects the next one predictably (FR-015)"):
+    assert(MaxPairs == 2051, "512 contacts × 4 devices + 3 own devices")
+    val full = (1 to MaxPairs).foldLeft(BuddyBook.empty) { (book, i) =>
       book.add(rel(s"p$i")).toOption.get
     }
-    assert(full.size == MaxBuddies)
-    val over = full.add(rel("p513"))
-    assert(over == Left(s"buddy cap $MaxBuddies reached"))
+    assert(full.size == MaxPairs)
+    val over = full.add(rel("p-over"))
+    assert(over == Left(s"pair cap $MaxPairs reached"))
 
   test("after removing one at the cap, a new buddy can be added"):
     val full =
-      (1 to MaxBuddies).foldLeft(BuddyBook.empty)((b, i) => b.add(rel(s"p$i")).toOption.get)
+      (1 to MaxPairs).foldLeft(BuddyBook.empty)((b, i) => b.add(rel(s"p$i")).toOption.get)
     val freed = full.remove("p1").toOption.get
     assert(freed.add(rel("pNew")).isRight)

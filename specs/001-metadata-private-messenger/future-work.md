@@ -24,7 +24,7 @@ The load-bearing seams referenced throughout:
 | `ObliviousStore` (PONG) | `server/pong/.../store/ObliviousStore.scala` | pluggable store backend (dev vs enclave), `metadataPrivate` flag |
 | `AnonymityLayer` | `anonymity/` | pluggable anonymity backend (PingPong enclave vs Groove mixnet stub), Constitution VIII |
 | Frame size | `protocol-core/shared/.../frame/` | the fixed **256-byte** wire frame (FR-015a) |
-| Notify digest | `protocol-core/shared/.../notify/` | the **512-bit** one-hot PING digest (FR-015) |
+| Notify digest | `protocol-core/shared/.../notify/` | the **4,096-bit** one-hot PING digest (one bit per pair; raised from 512 for multi-device, design/multi-device.md §4.2) |
 
 ---
 

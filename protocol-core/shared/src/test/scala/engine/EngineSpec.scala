@@ -112,7 +112,7 @@ class EngineSpec extends AnyFunSuite:
     val t = new RoundTransport:
       def submit(token: Array[Byte], frame: Array[Byte]) = true
       def retrieve(token: Array[Byte]) = None
-      def fetchDigest(roundId: Long, clientLabel: Array[Byte]) = new Array[Byte](64)
+      def fetchDigest(roundId: Long, clientLabel: Array[Byte]) = new Array[Byte](NotifyDigest.Bytes)
       override def signal(roundId: Long, label: Array[Byte], bit: Int): Unit =
         signalled += label.toVector
     val codec = EngineCodec(Engine(Some(t), clientLabel = "me".getBytes(UTF_8)))

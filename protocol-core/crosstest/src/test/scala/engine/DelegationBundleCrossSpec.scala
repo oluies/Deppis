@@ -175,7 +175,7 @@ class DelegationBundleCrossSpec extends AnyFunSuite:
   test("§3.1: a receipt for a round that ran from a slot applies nothing of the live set"):
     val p = Pair()
     var r = aliceOwesAck(p, "from-bob")
-    val digest = new Array[Byte](64)
+    val digest = new Array[Byte](NotifyDigest.Bytes)
     // The live set carries the owed ack, but a slot ran instead: the ack is still owed next round.
     val ops1 = p.alice.beginRound(r, digest)
     assert(!isCover(ops1), "the live round would have sent the ack")
@@ -194,7 +194,7 @@ class DelegationBundleCrossSpec extends AnyFunSuite:
       p.alice.applyReceipt(RoundReceipt(7, ranLive = true, true, None)).isLeft,
       "nothing pending"
     )
-    p.alice.beginRound(8, new Array[Byte](64)): Unit
+    p.alice.beginRound(8, new Array[Byte](NotifyDigest.Bytes)): Unit
     assert(p.alice.applyReceipt(RoundReceipt(9, ranLive = true, true, None)).isLeft, "wrong round")
     assert(p.alice.applyReceipt(RoundReceipt(8, ranLive = true, true, None)).isRight)
 

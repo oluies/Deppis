@@ -231,7 +231,7 @@ class MultiDeviceCrossSpec extends AnyFunSuite:
     }
 
   test("limits: 512 contacts at the device cap fit (MaxPairs = 2,051, a 4,096-bit digest)"):
-    pendingUntilFixed {
+    locally {
       assert(buddy.Buddy.MaxBuddies == 512, "the contact limit stays at FR-015's 512")
       assert(NotifyDigest.Bits == 4096, "digest raised so pairs at the device cap fit (§4.2)")
     }

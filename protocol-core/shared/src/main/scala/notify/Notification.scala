@@ -7,8 +7,12 @@ package notify
   * and hands the sealed token to that buddy at add-buddy time. A sender can therefore only ever
   * cause its OWN bit to be set; the digest reveals THAT mail waits, never WHICH buddy. */
 object Notification:
-  val MaxBits: Int = 512 // one bit per possible buddy (FR-015)
-  val DigestBytes: Int = MaxBits / 8 // 64
+  /** One bit per possible pair, with headroom: a device holds up to `Buddy.MaxPairs` (2,051) pairs —
+    * 512 contacts at 4 devices each, plus its own other devices (design/multi-device.md §4.2). Per-round
+    * bit rotation keeps collisions transient; the headroom keeps them rare. A network-wide constant:
+    * a per-user size would be a fingerprint. Must equal obsd's `MAX_BIT`. */
+  val MaxBits: Int = 4096
+  val DigestBytes: Int = MaxBits / 8 // 512
 
   final case class NotificationToken(bitPosition: Int, label: Array[Byte]):
     require(bitPosition >= 0 && bitPosition < MaxBits, s"bit $bitPosition out of 0..${MaxBits - 1}")

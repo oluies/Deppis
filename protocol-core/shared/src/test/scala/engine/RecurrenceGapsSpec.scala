@@ -45,7 +45,8 @@ class RecurrenceGapsSpec extends AnyFunSuite:
     val writeTokens = mutable.ArrayBuffer.empty[Vector[Byte]]
     def submit(token: Array[Byte], frame: Array[Byte]): Boolean =
       writeTokens += token.toVector; false
-    def fetchDigest(roundId: Long, clientLabel: Array[Byte]): Array[Byte] = new Array[Byte](64)
+    def fetchDigest(roundId: Long, clientLabel: Array[Byte]): Array[Byte] =
+      new Array[Byte](NotifyDigest.Bytes)
     def retrieve(token: Array[Byte]): Option[Array[Byte]] = None
 
   test(
@@ -79,7 +80,7 @@ class RecurrenceGapsSpec extends AnyFunSuite:
     def submit(token: Array[Byte], frame: Array[Byte]): Boolean =
       store(token.toVector.toString) = frame; true
     def fetchDigest(roundId: Long, clientLabel: Array[Byte]): Array[Byte] =
-      val out = new Array[Byte](64)
+      val out = new Array[Byte](NotifyDigest.Bytes)
       for pk <- pendingMail do
         val b = NotifyDigest.bit(KeySchedule.addrKey(pk), roundId)
         out(b >> 3) = (out(b >> 3) | (1 << (b & 7))).toByte

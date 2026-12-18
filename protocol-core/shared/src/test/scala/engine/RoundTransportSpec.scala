@@ -42,7 +42,7 @@ class RoundTransportSpec extends AnyFunSuite:
       if acceptSubmit then store(hex(token)) = frame
       acceptSubmit
     def fetchDigest(roundId: Long, clientLabel: Array[Byte]): Array[Byte] =
-      val out = new Array[Byte](64)
+      val out = new Array[Byte](NotifyDigest.Bytes)
       for pk <- pendingMail do
         val bit = bitOf(pk, roundId); out(bit >> 3) = (out(bit >> 3) | (1 << (bit & 7))).toByte
       pendingMail.clear() // per-round reset
@@ -71,7 +71,7 @@ class RoundTransportSpec extends AnyFunSuite:
       override def signal(roundId: Long, label: Array[Byte], bit: Int): Unit =
         bits.getOrElseUpdate((roundId, label.toVector), mutable.Set.empty) += bit
       def fetchDigest(roundId: Long, clientLabel: Array[Byte]): Array[Byte] =
-        val out = new Array[Byte](64)
+        val out = new Array[Byte](NotifyDigest.Bytes)
         bits
           .get((roundId, clientLabel.toVector))
           .foreach(_.foreach { b =>
@@ -138,7 +138,8 @@ class RoundTransportSpec extends AnyFunSuite:
     // A transport that reports a given backend status (the only override; I/O is unused here).
     final class StatusTransport(s: privacy.Privacy.BuildPrivacyStatus) extends RoundTransport:
       def submit(token: Array[Byte], frame: Array[Byte]): Boolean = true
-      def fetchDigest(roundId: Long, clientLabel: Array[Byte]): Array[Byte] = new Array[Byte](64)
+      def fetchDigest(roundId: Long, clientLabel: Array[Byte]): Array[Byte] =
+        new Array[Byte](NotifyDigest.Bytes)
       def retrieve(token: Array[Byte]): Option[Array[Byte]] = None
       override def privacyStatus: privacy.Privacy.BuildPrivacyStatus = s
     import privacy.Privacy

@@ -41,7 +41,7 @@ class JsRoundTransportSpec extends AnyFunSuite:
       if acceptSubmit then store(hexU8(token)) = frame
       acceptSubmit
     def fetchDigest(roundId: Double, clientLabel: Uint8Array): Uint8Array =
-      val out = new Uint8Array(64)
+      val out = new Uint8Array(NotifyDigest.Bytes)
       if pendingMail then
         val b = sharedBit(roundId.toLong)
         out(b >> 3) = (out(b >> 3).toInt | (1 << (b & 7))).toShort

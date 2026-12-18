@@ -78,7 +78,7 @@ class FrameUniformityCrossSpec extends AnyFunSuite:
       bits.getOrElseUpdate((roundId, label.toVector), mutable.Set.empty) += bit
 
     def fetchDigest(roundId: Long, clientLabel: Array[Byte]): Array[Byte] =
-      val out = new Array[Byte](64)
+      val out = new Array[Byte](NotifyDigest.Bytes)
       bits
         .get((roundId, clientLabel.toVector))
         .foreach(_.foreach(b => out(b >> 3) = (out(b >> 3) | (1 << (b & 7))).toByte))
