@@ -77,7 +77,9 @@ class MultiDeviceCrossSpec extends AnyFunSuite:
       def texts: Seq[String] = inbox.map(_._2).toSeq
       override def toString = s"$user/$name"
 
-    def device(user: String, name: String): Device = Device(user, name)
+    val devices = mutable.ArrayBuffer.empty[Device]
+    def device(user: String, name: String): Device =
+      val d = Device(user, name); devices += d; d
 
     /** Pair two devices BY HAND with today's API: the out-of-band pairing §4.3 uses for linking,
       * and the result an introduction must produce. */
@@ -165,8 +167,26 @@ class MultiDeviceCrossSpec extends AnyFunSuite:
       r.left.foreach(e => fail(s"assign $device -> $peer: $e"))
     def sendToContact(from: World#Device, contact: String, text: String): Unit =
       from.engine.sendToContact(contact, text).left.foreach(e => fail(s"send from $from: $e"))
-    export NotYet.{link, addContactDevice, pairedLabels, introSecretsHeld, sendIntro, sendRevoke}
-    export NotYet.{contacts, renameContact, removeContact, revokeDevice}
+    // T044, first slice: introductions exist; the standing rule (link) does not yet.
+    def pairedLabels(device: World#Device): Set[String] = device.engine.pairedLabels.map(hex).toSet
+    def introSecretsHeld(device: World#Device): Int = device.engine.introSecretsHeld
+    def contacts(device: World#Device): Map[String, Set[String]] =
+      device.engine.contacts.view
+        .mapValues(_.flatMap(device.engine.peerLabelOf).map(hex))
+        .toMap
+
+    /** A contact's INTRO naming a contact: `from` files its pair with `to` as self and introduces
+      * `to` to the device labelled `peerLabel`, filed under `contact` on `from`'s side. */
+    def sendIntro(from: World#Device, to: World#Device, peerLabel: String, contact: String): Unit =
+      val w = from.world
+      val peer = w.devices.find(d => hex(d.label) == peerLabel).getOrElse(fail("no such device"))
+      val toPair = pid(from, to); val peerPair = pid(from, peer)
+      from.engine.assignSelf(toPair)
+      if contact == Engine.SelfContact then from.engine.assignSelf(peerPair)
+      else from.engine.assignContact(peerPair, contact)
+      from.engine.introduce(toPair, peerPair).left.foreach(e => fail(s"introduce: $e"))
+    export NotYet.{link, addContactDevice, sendRevoke}
+    export NotYet.{renameContact, removeContact, revokeDevice}
 
   private val md: MultiDevice = Engine045
 
@@ -322,7 +342,7 @@ class MultiDeviceCrossSpec extends AnyFunSuite:
   // §4.3 / §4.7 — authority (T044). Negative: a contact can't act outside its own contact.
 
   test("authority: an INTRO claiming self, from a contact's pair, is rejected"):
-    pendingUntilFixed {
+    locally {
       val w = World()
       val d1 = w.device("alice", "d1")
       val (m1, m2) = (w.device("mallory", "m1"), w.device("mallory", "m2"))

@@ -229,8 +229,11 @@ afresh when both are next live.
   and can be shown.
 - **Visibility.** Y's app tells its user "Alice added a device". That is a feature: it is the
   check against an introduction the user didn't make.
-- **Wire.** `INTRO`, `INTRO_SHARE`, `INTRO_PEER` and `INTRO_CANCEL` are new control kinds in the existing
-  control-frame path (the one `KEM_CHUNK` and `EPOCH_COMMIT` use), delivered with ARQ like any head.
+- **Wire.** `INTRO`, `INTRO_SHARE`, `INTRO_PEER` and `INTRO_CANCEL` are new **content** kinds (the
+  kind byte after the length prefix, like the sent-copy), delivered with ARQ like any message. They
+  were first planned as control kinds, but the control lane belongs to the post-quantum rekey (role
+  checks, abort-on-bad-envelope, a head that must not be re-encrypted), and an introduction is just
+  an authenticated message between two paired devices.
   Each is well under 100 bytes, inside the 156-byte control envelope (`ChunkStream.EnvelopeBytes` =
   `ArqFrame.PayloadBytes`), so one fits per frame. Batching several into one chunked object
   (145 bytes per chunk) needs a new chunked envelope kind; today only `KEM_CHUNK` uses one.
@@ -400,7 +403,12 @@ until offline-delegation Phase 4:
    cover, until it hears from the responder, which answers that first frame once. Real acks go
    first, and opening frames rotate, so an offline responder delays nobody. The T043 two-device
    delivery tests (engine and server round) now pass. `PairOpeningCrossSpec` covers it.
-3. Self pairs, `INTRO` and `REVOKE` control kinds (T044).
+3. Self pairs, `INTRO` and `REVOKE` control kinds (T044). **Introductions landed (first slice):**
+   `Engine.introduce(siblingPair, targetPair)` relays the two devices' X25519 shares; the
+   participants pair, confirm, file the pair under the right contact and wipe their keys
+   (`DeviceIntroduced` event). Authority, races (smaller introducer label), dedup and H-round
+   cancellation are in; `IntroductionsCrossSpec` (JVM + Scala.js). Still to come: the standing
+   rule with pair-list sync (next slice), then `REVOKE` and contact-list sync.
 4. Sync items and merge rules (T044).
 5. Flutter: link a device by QR, the device list, and the "added a device" notice.
 
