@@ -346,6 +346,14 @@ final class Engine(
     // the rekey timeout's mutually-live clock reads (offline-delegation.md §4.4). Duplicates
     // (`Consumed`) do not refresh it. `Long.MinValue` = never.
     var lastFrameRound: Long = Long.MinValue
+
+    /** The pair is not yet OPEN for the peer: we are the initiator and have never received a frame
+      * from the responder. A double-ratchet responder has no sending chain until the initiator's
+      * first frame reaches it, so until then it cannot send at all — not even a reply to a message
+      * it wants to send first. While unopened, the initiator keeps offering an ack-only frame in
+      * slots that would otherwise carry cover (re-sealed, no chain step after the first), and stops
+      * at the responder's first frame, which the responder sends once (see `onOpened`). */
+    def unopened: Boolean = role == BuddyRole.Initiator && lastFrameRound == Long.MinValue
     // The CONTENT ratchet: the full DH double ratchet with header encryption (post-compromise
     // security). The initiator can send immediately; the responder's sending chain opens only once it
     // has received the initiator's first frame (initiator-sends-first; see DoubleRatchet/dh-ratchet.md
@@ -484,6 +492,7 @@ final class Engine(
   // Send-side fairness cursor: with one write per round, rotate which sending buddy is (re)transmitted
   // so a slow/offline peer's held head cannot monopolize the slot and starve the others.
   private var sendCursor = 0L
+  private var openCursor = 0L // rotates opening frames across unopened pairs
 
   // A directional retrieval token: messages FROM `from` TO `to` in a given ROUND (T041c/retry-safe
   // addressing). Both parties derive the same token from the shared pair key + the (symmetric) role
@@ -1709,16 +1718,34 @@ final class Engine(
         val tgt = sendable((Math.floorMod(sendCursor, sendable.size.toLong)).toInt)
         sendCursor += 1
         Some(tgt)
+    // Pairs with nothing queued: a real frame to them (content OR rekey control) already carries
+    // the ack. Excluding control-pending pairs also keeps a committer's EPOCH_COMMIT the ONLY frame
+    // it has in flight, which is what pins its root at the anchor until the peer has the commit (the
+    // gated-liveness argument above).
+    def idle(pid: String) =
+      !outbox.get(pid).exists(_.nonEmpty) && !runtime.get(pid).exists(_.ctrl.nonEmpty)
+    // A real ack owed comes first. Otherwise an UNOPENED pair's opening frame, rotated so one pair
+    // whose responder stays offline can't hold the slot (and never delays a real ack).
     val ackTarget = runtime.keysIterator
-      .flatMap { pid =>
-        // A real frame to them — content OR a rekey control frame — already carries the ack.
-        // Excluding control-pending pairs also keeps a committer's EPOCH_COMMIT the ONLY frame it has
-        // in flight, which is what pins its root at the anchor until the peer has the commit (the
-        // gated-liveness argument above).
-        if outbox.get(pid).exists(_.nonEmpty) || runtime.get(pid).exists(_.ctrl.nonEmpty) then None
-        else confirmedSendable(pid).collect { case (rt, rel) if rt.ackOwed => (pid, rt, rel) }
-      }
+      .filter(idle)
+      .flatMap(pid =>
+        confirmedSendable(pid).collect { case (rt, rel) if rt.ackOwed => (pid, rt, rel) }
+      )
       .nextOption()
+      .orElse {
+        val opening = runtime.keysIterator
+          .filter(idle)
+          .flatMap(pid =>
+            confirmedSendable(pid).collect { case (rt, rel) if rt.unopened => (pid, rt, rel) }
+          )
+          .toVector
+          .sortBy(_._1)
+        Option.when(opening.nonEmpty) {
+          val t = opening(Math.floorMod(openCursor, opening.size.toLong).toInt)
+          openCursor += 1
+          t
+        }
+      }
     // `carried` = does THIS wire actually carry our CURRENT `highRecv`? A freshly built frame always
     // does. A retransmit of a retained head only does while `headWireAck` still equals `highRecv` —
     // and a CONTROL head is never re-encrypted (its EPOCH_COMMIT anchor is only valid at the
@@ -1839,7 +1866,7 @@ final class Engine(
         confirmedSendable(pid).flatMap { (rt, rel) =>
           val hasWork = outbox.get(pid).exists(_.nonEmpty) || rt.ctrl.nonEmpty
           if hasWork then Option.when(ensureHead(pid, rt))((rt, rel, rt.headWire))
-          else if rt.ackOwed then
+          else if rt.ackOwed || rt.unopened then
             ensureAck(rt)
             Some((rt, rel, rt.ackWire))
           else None
@@ -1886,6 +1913,11 @@ final class Engine(
         // not a step.
         if rt.highRecv != ArqFrame.NoSeq then rt.ackOwed = true
       case DoubleRatchet.DecryptResult.Delivered(inner, position) =>
+        // The responder answers the initiator's FIRST frame once, so the initiator learns the
+        // pair is open and stops its opening frames (BuddyRuntime.unopened). Only the first: later
+        // ack-only frames still never owe an ack, so acks don't ping-pong.
+        if rt.role == BuddyRole.Responder && rt.lastFrameRound == Long.MinValue then
+          rt.ackOwed = true
         rt.lastFrameRound = roundId // the peer is demonstrably live (§4.4 clock)
         // ARQ inner block: [ackSeq][msgSeq][padded message].
         // 1) Consume the PEER's ack: it reports the peer's highest received sequence FROM

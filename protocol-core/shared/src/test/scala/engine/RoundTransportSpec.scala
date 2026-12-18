@@ -197,11 +197,27 @@ class RoundTransportSpec extends AnyFunSuite:
       .pairId
     alice.confirmBuddy(pid, matched = true); alice.drainEvents()
     val realTag = NotifyDigest.labelTag(bobLabel).toVector
-    // Idle (nothing queued): one DECOY signal per round, never the peer.
+    // Not yet opened (bob, the responder, has never answered): alice's idle rounds carry the
+    // opening frame bob needs before he can send at all, so they signal bob, still once a round.
     alice.tick(1); alice.tick(2)
-    assert(t.signals.map(_._1) == Seq(1L, 2L), "one signal per idle round")
-    assert(t.signals.forall(_._2 != realTag), "idle rounds signal a decoy, not the peer")
-    assert(t.signals.map(_._2.size).distinct.size == 1, "uniform label length (no size leak)")
+    assert(t.signals.map(_._1) == Seq(1L, 2L), "one signal per round")
+    assert(t.signals.forall(_._2 == realTag), "an unopened pair's idle rounds signal the peer")
+    // Idle with nothing to open (the responder side): one DECOY signal per round, never the peer.
+    val tr = FakeTransport()
+    val carol = Engine(Some(tr), clientLabel = "carol".getBytes)
+    val rpid = carol
+      .addBuddy(secret("other"), BuddyRole.Responder, peerNotifyLabel = bobLabel)
+      .toOption
+      .get
+      .pairId
+    carol.confirmBuddy(rpid, matched = true); carol.drainEvents()
+    carol.tick(1); carol.tick(2)
+    assert(tr.signals.map(_._1) == Seq(1L, 2L), "one signal per idle round")
+    assert(tr.signals.forall(_._2 != realTag), "idle rounds signal a decoy, not the peer")
+    assert(
+      (t.signals ++ tr.signals).map(_._2.size).distinct.size == 1,
+      "uniform label length (no size leak)"
+    )
     // In flight (queued, unacked here): retransmits each round, signaling the peer every round.
     t.signals.clear()
     alice.sendMessage(pid, "hi")

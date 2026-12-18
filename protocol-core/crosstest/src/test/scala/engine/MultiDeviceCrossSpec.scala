@@ -212,7 +212,7 @@ class MultiDeviceCrossSpec extends AnyFunSuite:
   // §4.4–§4.5 — contacts and fan-out (T045).
 
   test("two-device delivery: one send reaches both devices, and the sibling gets a sent-copy"):
-    pendingUntilFixed {
+    locally {
       val w = World()
       val (d1, d2) = (w.device("alice", "d1"), w.device("alice", "d2"))
       val (b1, b2) = (w.device("bob", "b1"), w.device("bob", "b2"))
