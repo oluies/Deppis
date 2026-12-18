@@ -118,6 +118,15 @@ object EngineEvent:
   final case class SentCopyReceived(pairId: String, contact: String, plaintext: String, at: Long)
       extends EngineEvent
   final case class Notified(roundId: Long) extends EngineEvent
+
+  /** An introduction completed (multi-device.md §4.3): a new pair `pairId` with a device of
+    * `contact` (or `"self"`, one of the user's own). On a contact's side this is the "Alice added a
+    * device" notice, the check against an introduction the user didn't make. */
+  final case class DeviceIntroduced(pairId: String, contact: String) extends EngineEvent
+
+  /** An introduction message broke the authority rules and was dropped: a contact tried to name a
+    * contact, or to make its device one of the user's own. `pairId` is the pair it arrived on. */
+  final case class IntroductionRejected(pairId: String) extends EngineEvent
   final case class PrivacyStatus(backend: String, metadataPrivate: Boolean, label: String)
       extends EngineEvent
 
@@ -254,6 +263,27 @@ final class Engine(
     * pair is one of that person's devices. `None` (no entry) = a pair not yet assigned. Presentation
     * metadata only: it never changes what a pair puts on the wire. */
   private val contactOf = mutable.Map.empty[String, Engine.Contact]
+
+  /** Introductions this device is RELAYING (multi-device.md §4.3), by hex id: the two pairs it asked,
+    * and the public shares that have come back. It never holds a secret of the pair it introduces. */
+  private final class OutIntro(val toX: String, val toY: String, var started: Long):
+    var shareX: Array[Byte] = null
+    var shareY: Array[Byte] = null
+  private val introsOut = mutable.Map.empty[String, OutIntro]
+
+  /** Introductions this device is TAKING PART in, by hex id: the pair the introducer used, the role
+    * and peer it will pair with, the contact to file it under, and its ephemeral X25519 private key,
+    * held only until the peer's share arrives (then wiped). */
+  private final class InIntro(
+      val via: String,
+      val role: BuddyRole,
+      val peerLabel: Array[Byte],
+      val contact: Engine.Contact,
+      val introducer: String, // hex of the introducer's label: races keep the smaller
+      val priv: Array[Byte]
+  )
+  private val introsIn = mutable.Map.empty[String, InIntro]
+  private var lastRound: Long = Long.MinValue // the round `beginRound` last ran, for intro expiry
   private val events = mutable.ArrayBuffer.empty[EngineEvent]
   // Per-buddy delivery runtime: the role fixes the token direction; counters are non-recurrent.
   private val runtime = mutable.Map.empty[String, BuddyRuntime]
@@ -1447,6 +1477,11 @@ final class Engine(
         book = nb
         outbox.remove(pairId)
         contactOf.remove(pairId)
+        introsIn.filterInPlace { (_, i) =>
+          if i.via == pairId then wipe(i.priv)
+          i.via != pairId
+        }
+        introsOut.filterInPlace((_, o) => o.toX != pairId && o.toY != pairId)
         runtime
           .remove(pairId)
           .foreach(_.wipeAll()) // rekey secrets + buffers + retained (MK, HK) pairs
@@ -1501,6 +1536,57 @@ final class Engine(
       .view
       .mapValues(_.toSet)
       .toMap
+
+  /** Introduce our sibling (the device at the end of `siblingPair`, a self pair) to the device at the
+    * end of `targetPair` (a contact's device, or another sibling), multi-device.md §4.3. We only relay
+    * the two devices' public X25519 shares, so we never learn the new pair's secret. The two
+    * `INTRO`s are queued together or not at all. */
+  def introduce(siblingPair: String, targetPair: String): Either[EngineError, Unit] =
+    def label(pid: String) = book.get(pid).map(_.peerNotifyLabel).filter(_.nonEmpty)
+    for
+      _ <- confirmed(siblingPair)
+      _ <- confirmed(targetPair)
+      _ <- Either.cond(
+        siblingPair != targetPair && contactOf.get(siblingPair).contains(Engine.Contact.Self),
+        (),
+        EngineError("invalid_arg", "the first pair must be one of your own devices")
+      )
+      xLabel <- label(siblingPair).toRight(
+        EngineError("invalid_arg", "no notify label for that pair")
+      )
+      yLabel <- label(targetPair).toRight(
+        EngineError("invalid_arg", "no notify label for that pair")
+      )
+      yContact <- contactOf
+        .get(targetPair)
+        .toRight(EngineError("unknown_contact", "that pair is not filed under a contact"))
+      id = random.Rand.bytes(Engine.IntroIdBytes)
+      nameForX = yContact match
+        case Engine.Contact.Self => Engine.SelfContact
+        case Engine.Contact.Named(n) => n
+      // Y learns X's contact from the pair the INTRO arrives on, unless that is a self pair.
+      nameForY = if yContact == Engine.Contact.Self then Engine.SelfContact else ""
+      toX <- Engine.introPayload(id, BuddyRole.Initiator, yLabel, nameForX)
+      toY <- Engine.introPayload(id, BuddyRole.Responder, xLabel, nameForY)
+    yield
+      enqueuePadded(siblingPair, toX)
+      enqueuePadded(targetPair, toY)
+      introsOut(Engine.hex(id)) = OutIntro(siblingPair, targetPair, lastRound)
+
+  /** Introduction private keys this device holds right now (multi-device.md §4.3 Erasure): only while
+    * it takes part in an introduction whose peer share hasn't arrived. An introducer holds none. */
+  def introSecretsHeld: Int = introsIn.size
+
+  /** The notify label of the device at the other end of `pairId`, if known. */
+  def peerLabelOf(pairId: String): Option[Array[Byte]] =
+    book.get(pairId).map(_.peerNotifyLabel.clone()).filter(_.nonEmpty)
+
+  /** The notify labels of the devices this device has a confirmed pair with. */
+  def pairedLabels: Seq[Array[Byte]] =
+    book.relationships.collect {
+      case r if r.state == BuddyState.Confirmed && r.peerNotifyLabel.nonEmpty =>
+        r.peerNotifyLabel.clone()
+    }.toSeq
 
   /** Send `plaintext` to every device of contact `name`, and a sent-copy to each of the user's own
     * other devices (design/multi-device.md §4.4). Each copy is a separate head on its own pair, so no
@@ -1706,6 +1792,7 @@ final class Engine(
     * runs: it simply goes out next round. A previous round whose receipt never came is dropped. */
   def beginRound(roundId: Long, digest: Array[Byte]): RoundOps =
     val readRound = roundId - 1
+    expireIntroductions(roundId)
     // Continuous-PQ rekey (design §7 Phase 3), BEFORE the write decision so a rekey a round is about
     // to spend on a cover write can claim it (option (a-i), zero marginal frames). Only an INITIATOR
     // triggers, so a pair never races two attempts; a fold already armed (committer, pre-anchor) is
@@ -1993,8 +2080,109 @@ final class Engine(
                     case Some(Engine.Content.SentCopy(to, t))
                         if contactOf.get(pid).contains(Engine.Contact.Self) =>
                       emit(EngineEvent.SentCopyReceived(pid, to, t, roundId))
+                    case Some(i: Engine.Content.Intro) => onIntro(pid, i)
+                    case Some(Engine.Content.IntroShare(id, pub)) => onIntroShare(pid, id, pub)
+                    case Some(Engine.Content.IntroPeer(id, pub)) => onIntroPeer(pid, id, pub)
+                    case Some(Engine.Content.IntroCancel(id)) => onIntroCancel(pid, id)
                     case _ => ()
                 }
+
+  // ---- Introductions (multi-device.md §4.3) ------------------------------------------------------
+
+  /** An `INTRO` on pair `via`: authority first, then dedup and races, then answer with our share. */
+  private def onIntro(via: String, i: Engine.Content.Intro): Unit =
+    val contact: Option[Engine.Contact] = contactOf.get(via) match
+      // On a self pair a sibling may name any contact, or self.
+      case Some(Engine.Contact.Self) =>
+        if i.contact == Engine.SelfContact then Some(Engine.Contact.Self)
+        else Option.when(i.contact.nonEmpty)(Engine.Contact.Named(i.contact))
+      // On a contact's pair the new device is that contact's; naming any contact is refused.
+      case Some(c @ Engine.Contact.Named(_)) => Option.when(i.contact.isEmpty)(c)
+      case None => None
+    val introducer = book.get(via).map(r => Engine.hex(r.peerNotifyLabel)).getOrElse("")
+    val idHex = Engine.hex(i.id)
+    contact match
+      case None => emit(EngineEvent.IntroductionRejected(via))
+      case Some(_) if pairedLabels.exists(java.util.Arrays.equals(_, i.peerLabel)) => () // paired
+      case Some(c) =>
+        // Races: keep ONE pending introduction per peer device, from the introducer with the
+        // smaller label. The peer applies the same rule to the same introducers, so both ends keep
+        // the same one.
+        val rival = introsIn.find((_, p) => java.util.Arrays.equals(p.peerLabel, i.peerLabel))
+        val keep = rival.forall((_, p) => introducer < p.introducer)
+        if keep then
+          rival.foreach { (rid, p) => wipe(p.priv); introsIn.remove(rid) }
+          val (priv, pub) = x25519.X25519.generateKeyPair()
+          introsIn(idHex) = InIntro(via, i.role, i.peerLabel.clone(), c, introducer, priv)
+          Engine.introSharePayload(i.id, pub).foreach(enqueuePadded(via, _))
+
+  /** A participant's share, on the pair we asked it on. Once both are in, relay each to the other. */
+  private def onIntroShare(via: String, id: Array[Byte], pub: Array[Byte]): Unit =
+    val idHex = Engine.hex(id)
+    introsOut.get(idHex).foreach { o =>
+      if via == o.toX then o.shareX = pub.clone()
+      else if via == o.toY then o.shareY = pub.clone()
+      if o.shareX != null && o.shareY != null then
+        for
+          toX <- Engine.introPeerPayload(id, o.shareY)
+          toY <- Engine.introPeerPayload(id, o.shareX)
+        do
+          enqueuePadded(o.toX, toX)
+          enqueuePadded(o.toY, toY)
+        introsOut.remove(idHex)
+    }
+
+  /** The other participant's share, relayed on the pair the introduction came on: derive the pair's
+    * secret, wipe the private key, pair and confirm, wipe the secret. */
+  private def onIntroPeer(via: String, id: Array[Byte], pub: Array[Byte]): Unit =
+    val idHex = Engine.hex(id)
+    introsIn.get(idHex).filter(_.via == via).foreach { i =>
+      introsIn.remove(idHex)
+      val secret =
+        try Some(x25519.X25519.sharedSecret(i.priv, pub))
+        catch case _: Exception => None // a non-canonical or low-order share: drop it
+      wipe(i.priv)
+      secret.foreach { s =>
+        val paired = for
+          r <- addBuddy(s, i.role, peerNotifyLabel = i.peerLabel)
+          _ <- confirmBuddy(r.pairId, matched = true)
+          _ <- i.contact match
+            case Engine.Contact.Self => assignSelf(r.pairId)
+            case Engine.Contact.Named(n) => assignContact(r.pairId, n)
+        yield r.pairId
+        wipe(s)
+        paired match
+          case Right(newPid) =>
+            val name = i.contact match
+              case Engine.Contact.Self => Engine.SelfContact
+              case Engine.Contact.Named(n) => n
+            emit(EngineEvent.DeviceIntroduced(newPid, name))
+          case Left(_) => emit(EngineEvent.IntroductionRejected(via))
+      }
+    }
+
+  /** The introducer gave up: only the device that sent `INTRO(id)` may cancel it. */
+  private def onIntroCancel(via: String, id: Array[Byte]): Unit =
+    val idHex = Engine.hex(id)
+    introsIn.get(idHex).filter(_.via == via).foreach { i =>
+      wipe(i.priv); introsIn.remove(idHex)
+    }
+
+  /** An introduction still missing a share after H rounds is cancelled (§4.3 Erasure). */
+  private def expireIntroductions(roundId: Long): Unit =
+    lastRound = roundId
+    introsOut.foreach { (_, o) => if o.started == Long.MinValue then o.started = roundId }
+    val stale = introsOut.collect {
+      case (idHex, o) if roundId - o.started > Delegation.HorizonRounds => (idHex, o)
+    }
+    stale.foreach { (idHex, o) =>
+      val id = Engine.unhex(idHex)
+      Engine.introCancelPayload(id).foreach { c =>
+        if o.shareX != null then enqueuePadded(o.toX, c)
+        if o.shareY != null then enqueuePadded(o.toY, c)
+      }
+      introsOut.remove(idHex)
+    }
 
   private def dropHead(pid: String, q: Vector[Array[Byte]]): Unit =
     val rest = q.drop(1)
@@ -2019,10 +2207,35 @@ object Engine:
     case Text(plaintext: String)
     case SentCopy(contact: String, plaintext: String)
 
+    /** Introduction (multi-device.md §4.3): pair with the device labelled `peerLabel`, in `role`.
+      * `contact` is honoured only on a self pair; on a contact's pair it must be empty. */
+    case Intro(id: Array[Byte], role: BuddyRole, peerLabel: Array[Byte], contact: String)
+
+    /** A participant's ephemeral X25519 public key, to the introducer. */
+    case IntroShare(id: Array[Byte], pub: Array[Byte])
+
+    /** The other participant's public key, relayed by the introducer. */
+    case IntroPeer(id: Array[Byte], pub: Array[Byte])
+
+    /** The introducer gives up on introduction `id`; discard its private key. */
+    case IntroCancel(id: Array[Byte])
+
+  /** Bytes of an introduction id. Random; names one introduction across its messages. */
+  val IntroIdBytes: Int = 8
+
+  private[engine] def hex(b: Array[Byte]): String = b.map(x => f"${x & 0xff}%02x").mkString
+  private[engine] def unhex(s: String): Array[Byte] =
+    s.grouped(2).map(Integer.parseInt(_, 16).toByte).toArray
+
   /** Content payloads open with ONE kind byte, inside the `Frame.pad` length prefix (so byte 0 of
     * the padded region stays the length's high byte, 0, and never looks like a control tag). */
   private val KindText: Byte = 0
   private val KindSentCopy: Byte = 1
+  private val KindIntro: Byte = 2
+  private val KindIntroShare: Byte = 3
+  private val KindIntroPeer: Byte = 4
+  private val KindIntroCancel: Byte = 5
+  private val KeyBytes = 32 // an X25519 public key
 
   private def padded(payload: Array[Byte]): Either[EngineError, Array[Byte]] =
     Frame
@@ -2041,12 +2254,70 @@ object Engine:
     if c.length > 255 then Left(EngineError("invalid_arg", "contact name too long"))
     else padded(Array(KindSentCopy, c.length.toByte) ++ c ++ plaintext.getBytes(UTF_8))
 
-  /** The inverse of the two encoders above; `None` for anything else (an unknown kind, a truncated
-    * sent-copy), which the receiver drops. */
+  /** `[KindIntro][id 8][role 1][label length 1][label][contact length 1][contact utf-8]`. */
+  def introPayload(
+      id: Array[Byte],
+      role: BuddyRole,
+      peerLabel: Array[Byte],
+      contact: String
+  ): Either[EngineError, Array[Byte]] =
+    val c = contact.getBytes(UTF_8)
+    if peerLabel.length > 255 || c.length > 255 then
+      Left(EngineError("invalid_arg", "label or contact name too long"))
+    else
+      val r: Byte = if role == BuddyRole.Initiator then 1 else 2
+      padded(
+        Array(KindIntro) ++ id ++ Array(r, peerLabel.length.toByte) ++ peerLabel ++
+          Array(c.length.toByte) ++ c
+      )
+
+  def introSharePayload(id: Array[Byte], pub: Array[Byte]): Either[EngineError, Array[Byte]] =
+    padded(KindIntroShare +: (id ++ pub))
+  def introPeerPayload(id: Array[Byte], pub: Array[Byte]): Either[EngineError, Array[Byte]] =
+    padded(KindIntroPeer +: (id ++ pub))
+  def introCancelPayload(id: Array[Byte]): Either[EngineError, Array[Byte]] =
+    padded(KindIntroCancel +: id)
+
+  private def decodeIntro(p: Array[Byte]): Option[Content] =
+    val I = IntroIdBytes
+    if p.length < 1 + I + 2 then None
+    else
+      val role = p(1 + I) match
+        case 1 => Some(BuddyRole.Initiator)
+        case 2 => Some(BuddyRole.Responder)
+        case _ => None
+      val ln = p(2 + I) & 0xff
+      val cAt = 3 + I + ln
+      if role.isEmpty || p.length < cAt + 1 then None
+      else
+        val cn = p(cAt) & 0xff
+        if p.length != cAt + 1 + cn then None
+        else
+          Some(
+            Content.Intro(
+              p.slice(1, 1 + I),
+              role.get,
+              p.slice(3 + I, 3 + I + ln),
+              new String(p, cAt + 1, cn, UTF_8)
+            )
+          )
+
+  private def idAndKey(p: Array[Byte]): Option[(Array[Byte], Array[Byte])] =
+    Option.when(p.length == 1 + IntroIdBytes + KeyBytes)(
+      (p.slice(1, 1 + IntroIdBytes), p.slice(1 + IntroIdBytes, p.length))
+    )
+
+  /** The inverse of the encoders above; `None` for anything else (an unknown kind, a truncated or
+    * oversized message), which the receiver drops. */
   def decodeContent(p: Array[Byte]): Option[Content] =
     if p.isEmpty then None
     else
       p(0) match
+        case KindIntro => decodeIntro(p)
+        case KindIntroShare => idAndKey(p).map(Content.IntroShare.apply)
+        case KindIntroPeer => idAndKey(p).map(Content.IntroPeer.apply)
+        case KindIntroCancel if p.length == 1 + IntroIdBytes =>
+          Some(Content.IntroCancel(p.slice(1, 1 + IntroIdBytes)))
         case KindText => Some(Content.Text(new String(p, 1, p.length - 1, UTF_8)))
         case KindSentCopy if p.length >= 2 =>
           val n = p(1) & 0xff
