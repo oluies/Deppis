@@ -7,7 +7,7 @@ object V {
   // The service provider's persistent store (design/offline-delegation.md §5): ONE JDBC store, written
   // against Postgres SQL. H2 (pure Java, no native library) runs it embedded, in PostgreSQL mode, as
   // the default single-node store; the Postgres driver serves a real deployment with the same code.
-  val h2 = "2.5.252"
+  val h2 = "2.6.260"
   val postgresJdbc = "42.7.15"
   // ScalaPB runtime, and the grpc-java version `transport` puts on the classpath beside it
   // (grpc-netty-shaded + grpc-inprocess). Both were formerly read from `scalapb.compiler.Version`,
