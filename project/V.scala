@@ -96,7 +96,7 @@ object V {
   // Gatling: the load driver. It publishes UNSUFFIXED artifacts that are Scala 2.13-compiled;
   // Scala 3 consumes them directly. `gatling-grpc` is FIRST-PARTY as of this line (built on
   // grpc-netty), so no third-party plugin is involved.
-  val gatling = "3.16.1"
+  val gatling = "3.17.0"
   // http4s-grpc: a pure-Scala gRPC implementation on http4s — no grpc-java — which is why it, and
   // not fs2-grpc, is what cross-publishes for Scala Native. 0.4.0 was built against http4s 0.23.37
   // and scalapb-runtime 0.11.20, and BOTH pins here (V.http4s, V.scalapb) sit patch versions ahead
