@@ -15,4 +15,4 @@ addSbtPlugin("org.scala-js" % "sbt-scalajs" % "1.23.0")
 
 // Scala Native (bench): the sidecar-scala benchmark target is cross-built JVM + Native so the SAME
 // service code is measured on both runtimes. sbt 2 build exists (`sbt-scala-native_sbt2_3`).
-addSbtPlugin("org.scala-native" % "sbt-scala-native" % "0.5.13")
+addSbtPlugin("org.scala-native" % "sbt-scala-native" % "0.5.14")

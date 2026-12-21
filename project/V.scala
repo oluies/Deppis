@@ -7,7 +7,7 @@ object V {
   // The service provider's persistent store (design/offline-delegation.md §5): ONE JDBC store, written
   // against Postgres SQL. H2 (pure Java, no native library) runs it embedded, in PostgreSQL mode, as
   // the default single-node store; the Postgres driver serves a real deployment with the same code.
-  val h2 = "2.5.252"
+  val h2 = "2.6.260"
   val postgresJdbc = "42.7.15"
   // ScalaPB runtime, and the grpc-java version `transport` puts on the classpath beside it
   // (grpc-netty-shaded + grpc-inprocess). Both were formerly read from `scalapb.compiler.Version`,
@@ -96,7 +96,7 @@ object V {
   // Gatling: the load driver. It publishes UNSUFFIXED artifacts that are Scala 2.13-compiled;
   // Scala 3 consumes them directly. `gatling-grpc` is FIRST-PARTY as of this line (built on
   // grpc-netty), so no third-party plugin is involved.
-  val gatling = "3.16.1"
+  val gatling = "3.17.0"
   // http4s-grpc: a pure-Scala gRPC implementation on http4s — no grpc-java — which is why it, and
   // not fs2-grpc, is what cross-publishes for Scala Native. 0.4.0 was built against http4s 0.23.37
   // and scalapb-runtime 0.11.20, and BOTH pins here (V.http4s, V.scalapb) sit patch versions ahead
