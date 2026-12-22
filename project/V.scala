@@ -47,7 +47,7 @@ object V {
   // changed or that was @ExperimentalApi. That is a runtime NoSuchMethodError, and only
   // `transport`'s suite and the cross-process integration job exercise it. The gate narrows the
   // silent-drift window; it does not settle the compatibility question.
-  val scalapb = "0.11.22"
+  val scalapb = "1.0.0"
   // The grpc-java scalapb-runtime-grpc at `scalapb` is COMPILED against, verified against its POM
   // by the hygiene check. Move it only together with a `scalapb` bump that changes it.
   val grpcJavaBaseline = "1.86.0"
@@ -98,12 +98,13 @@ object V {
   // grpc-netty), so no third-party plugin is involved.
   val gatling = "3.17.0"
   // http4s-grpc: a pure-Scala gRPC implementation on http4s — no grpc-java — which is why it, and
-  // not fs2-grpc, is what cross-publishes for Scala Native. 0.4.0 was built against http4s 0.23.37
-  // and scalapb-runtime 0.11.20, and BOTH pins here (V.http4s, V.scalapb) sit patch versions ahead
-  // of that. Deliberate, not drift: both lines keep binary compatibility
-  // across patches, so the newer pins evict upward cleanly. If either ever needs to move a MINOR
-  // version ahead of what http4s-grpc was built against, check it rather than assuming.
-  val http4sGrpc = "0.4.0"
+  // not fs2-grpc, is what cross-publishes for Scala Native. 0.5.0 was built against http4s 0.23.39
+  // and scalapb-runtime 1.0.0, which are exactly the pins here (V.http4s, V.scalapb). Either may
+  // sit patch versions ahead of what http4s-grpc was built against: both lines keep binary
+  // compatibility across patches, so newer pins evict upward cleanly. A MINOR (or, for scalapb,
+  // MAJOR) move is not compatible: sbt's eviction check fails the build, as it did when scalapb
+  // went to 1.0.0 against http4s-grpc 0.4.0 (built on 0.11.20). Move `http4sGrpc` in the same PR.
+  val http4sGrpc = "0.5.0"
   val http4s = "0.23.39"
   val catsEffect = "3.7.1"
   val fs2 = "3.13.0"
