@@ -16,6 +16,7 @@ runtime. Messages are JSON; `apiVersion` is mandatory on every call.
 | `assignContact` | `{ pairId, contact }` | File a confirmed pair under a contact (a person); the pair is one of that person's devices (multi-device.md §4.2). |
 | `assignSelf` | `{ pairId }` | Mark a confirmed pair as one with the user's OWN other device. Only such a pair delivers sent-copies. |
 | `sendToContact` | `{ contact, plaintext }` | Send to every device of `contact`, plus a sent-copy to each own other device; all or nothing. Returns `{ queued }`. |
+| `introduce` | `{ siblingPairId, pairId }` | Introduce the own device at `siblingPairId` to the device at `pairId` (a contact's, or another own device). Relays public key shares only; the two devices pair themselves (multi-device.md §4.3). |
 | `contacts` | `{}` | Contact name → its pair ids (own devices under `"self"`). |
 | `tick` | `{ roundId }` | Advance the client schedule: emit one frame (real or carrier) + retrieval. |
 | `setSchedule` | `{ intervalParams }` | Update the user-controlled retrieval schedule (FR-005). |
@@ -27,6 +28,8 @@ runtime. Messages are JSON; `apiVersion` is mandatory on every call.
 | `buddyConfirmed` | `{ pairId, safetyNumber }` | Pairing established. |
 | `messageReceived` | `{ pairId, plaintext, receivedAt }` | Decrypted incoming message. |
 | `sentCopy` | `{ pairId, contact, plaintext, receivedAt }` | One of the user's own devices sent `plaintext` to `contact`. Emitted only for a pair assigned as self. |
+| `deviceIntroduced` | `{ pairId, contact }` | An introduction completed: a new pair with a device of `contact` (`"self"` for an own device). On a contact's side this is "Alice added a device". |
+| `introductionRejected` | `{ pairId }` | An introduction on `pairId` broke the authority rules and was dropped. |
 | `notified` | `{ roundId }` | "Some buddy has mail" — which buddy is NOT exposed (FR-004). |
 | `privacyStatus` | `{ backend, metadataPrivate: bool, label }` | Drives the mandatory UI label (FR-016). |
 | `error` | `{ code, message }` | Never includes secret-dependent detail (Constitution II). |

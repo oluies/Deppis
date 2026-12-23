@@ -123,6 +123,10 @@ final class EngineCodec(engine: Engine):
         engine
           .sendToContact(str(args, "contact"), str(args, "plaintext"))
           .map(n => ujson.Obj("queued" -> n))
+      case "introduce" =>
+        engine
+          .introduce(str(args, "siblingPairId"), str(args, "pairId"))
+          .map(_ => ujson.Obj())
       case "contacts" =>
         Right(
           ujson.Obj.from(
@@ -167,6 +171,10 @@ final class EngineCodec(engine: Engine):
         "plaintext" -> plaintext,
         "receivedAt" -> jsonNumber(at)
       )
+    case EngineEvent.DeviceIntroduced(pairId, contact) =>
+      ujson.Obj("event" -> "deviceIntroduced", "pairId" -> pairId, "contact" -> contact)
+    case EngineEvent.IntroductionRejected(pairId) =>
+      ujson.Obj("event" -> "introductionRejected", "pairId" -> pairId)
     case EngineEvent.Notified(roundId) =>
       ujson.Obj("event" -> "notified", "roundId" -> jsonNumber(roundId))
     case EngineEvent.PrivacyStatus(backend, metadataPrivate, label) =>
